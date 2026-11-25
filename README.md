@@ -13,6 +13,12 @@ rate control. GD-ROM image builder (`make-disc.sh`).
 
 No ROMs are included. Use your own backups.
 
+## Origin
+The core (`core/ws.c`: NEC V30MZ CPU, memory/bank mapping, IRQs, timers, mono and color video, 4-channel audio,
+EEPROM, DMA, LCD windows) is original code written from scratch for this project from the public WonderSwan hardware
+documentation (the WSdev wiki). It is not derived from any existing PC emulator. The CPU is checked against an
+independent reference model written in Python (`tests/gen_vectors.py`, 23,636 test vectors).
+
 ## Build
 ```
 source ~/dc/kos/environ.sh
@@ -39,6 +45,10 @@ y el render por software solo se usa de respaldo para efectos que la PVR no pued
 
 Explorador de ROMs, menú de pausa (L+R+START), tamaños de pantalla, contador de FPS y CPU, audio AICA a 24 kHz con
 control de ritmo, y creación de discos GDI con `make-disc.sh`. No incluye ROMs: usa tus propias copias.
+
+Origen: el núcleo (`core/ws.c`) es código original escrito desde cero para este proyecto a partir de la documentación
+pública del hardware de la WonderSwan (la wiki WSdev); no deriva de ningún emulador de PC. La CPU se contrasta con un
+modelo de referencia independiente en Python (`tests/gen_vectors.py`, 23.636 vectores).
 
 El diario de desarrollo, las medidas y lo pendiente están en `ESTADO.md`.
 
