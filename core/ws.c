@@ -1,0 +1,1458 @@
+/* wsdc - nucleo WonderSwan: CPU V30MZ (interprete), bus, video por lineas, IRQ y timers.
+ * Version 0.1: funcional basico. Sin audio, sin EEPROM, sin ventanas LCD, sin DMA.
+ * Todo en una unidad de traduccion para que el compilador pueda inlinear el bus. */
+#include "ws.h"
+#include <stdlib.h>
+#include <malloc.h>
+#include <string.h>
+#ifdef WS_TRACE
+#include <stdio.h>
+#endif
+
+#define LINE_CYCLES 256
+#define TOTAL_LINES 159
+
+enum { ES = 0, CS = 1, SS = 2, DS = 3 };
+enum { AX = 0, CX = 1, DX = 2, BX = 3, SP = 4, BP = 5, SI = 6, DI = 7 };
+
+struct ws {
+    /* CPU */
+    uint16_t r[8];
+    uint16_t sr[4];
+    uint16_t ip;
+    uint8_t cf, pf, af, zf, sf, of, df, iff, tf;
+    uint8_t halted;
+    int cyc;
+    int ovr;                      /* segmento forzado por prefijo, -1 = ninguno */
+    uint8_t mod, reg, rm;
+    uint16_t ea;
+    uint8_t easeg;
+
+    uint64_t icount;              /* solo con -DWS_PROFILE */
+
+    /* Memoria */
+    uint8_t iram[65536];
+    uint8_t sram[8 * 65536];
+    uint8_t dummy[65536];
+    uint8_t *rom;
+    uint32_t rom_banks;           /* potencia de 2 */
+    uint32_t sram_size;
+
+    /* EEPROM: interna (puertos BA-BE; 128 B mono, 2 KB color) y de cartucho (C4-C8; segun tipo de guardado) */
+    uint8_t ieep[2048]; int ieep_bytes;
+    uint8_t ceep[2048]; int ceep_bytes;
+    uint16_t ie_rd, ce_rd;                /* buffers de lectura (separados de los de escritura, que viven en io[]) */
+    uint8_t ie_prot, ce_wen;
+    uint8_t save_type;
+
+    /* SDMA (DMA de sonido): copias de trabajo para poder repetir */
+    uint32_t sd_src, sd_len;
+    int sd_acc;
+    uint8_t *segp[16];
+    uint8_t io[256];
+    int color;
+    int vertical;
+
+    /* Sistema */
+    uint16_t keys;
+    int line;
+    uint8_t irq_status;
+    uint16_t hb_cnt, vb_cnt;
+
+    /* Audio */
+    uint16_t sctr[4];             /* cuentas atrás de cada canal (ciclos de 3.072 MHz) */
+    uint8_t spos[4];              /* posición en la wavetable (0..31) */
+    uint16_t lfsr;
+    int sw_div, sw_cnt;
+    int a_rate;                   /* Hz de salida */
+    uint32_t a_cyc_rem;           /* resto fraccionario de ciclos por muestra */
+    uint32_t a_acc;               /* acumulador línea->muestras */
+    int dc_l, dc_r, dcp_l, dcp_r; /* bloqueador de continua */
+    int16_t abuf[WS_AUDIO_RING * 2];
+    uint32_t a_w, a_r;
+
+    /* Video */
+    uint8_t dpage[256];           /* paginas de 256 B de IRAM escritas: bit0 tiles, bit1 mapas/OAM */
+    uint8_t tshadow[0xA000];      /* copia de 0x2000..0xBFFF para detectar cambios reales de tiles */
+    uint8_t tcache[1024 * 64];    /* tiles decodificados: 8x8 indices de color */
+    uint8_t tempty[1024];
+    uint8_t tneed[1024];
+    uint8_t tcacheB[1024 * 64];   /* version B de los tiles cambiados a mitad de frame (atlas B) */
+    uint8_t temptyB[1024];
+    uint8_t tvb[1024];            /* banda desde la que aplica la version B de cada tile (0xFF = solo A) */
+    uint8_t tpending;             /* hay tiles cambiados a mitad de frame pendientes de pasar al atlas A */
+    uint8_t tmode, tinit;
+    uint8_t sig[20];
+    int scene_on;
+    int band_limit;
+    int skip_render;
+    uint8_t bopen;                /* la ultima banda esta abierta (pendiente de generar sus quads) */
+    ws_scene_t scene;
+    struct bsnap {                /* copia de mapas/OAM/scroll al abrir cada banda (los quads se generan al cerrarla) */
+        uint8_t bg[2048], fg[2048], oam[512];
+        uint8_t scx[2], scy[2], first, count;
+    } bsnap[WS_SCENE_MAX_BANDS];
+    uint16_t pcache12[256];
+    uint16_t pcache[256];
+    uint8_t pshadow[512];
+    uint8_t pvalid;
+    uint16_t fb[WS_STRIDE * WS_H] __attribute__((aligned(32)));
+};
+
+static uint16_t col12[4096];
+static uint32_t exp8[256];
+static int col12_ready;
+
+/* ---------------------------------------------------------------- bus */
+
+static inline uint8_t rd8(ws_t *w, uint32_t a) { return w->segp[(a >> 16) & 15][a & 0xFFFF]; }
+static inline void wr8(ws_t *w, uint32_t a, uint8_t v) {
+    uint32_t s = (a >> 16) & 15;
+    if (s < 2) {
+        w->segp[s][a & 0xFFFF] = v;
+        w->dpage[(a >> 8) & 255] |= (uint8_t)(!s * 3);   /* bit0: tiles, bit1: mapas/OAM */
+    }
+}
+static inline uint32_t phys(ws_t *w, int seg, uint16_t off) { return ((uint32_t)w->sr[seg] << 4) + off; }
+static inline uint16_t rd16p(ws_t *w, uint32_t a) { return rd8(w, a) | (rd8(w, a + 1) << 8); }
+static inline uint16_t rd16s(ws_t *w, int seg, uint16_t off) {
+    return rd8(w, phys(w, seg, off)) | (rd8(w, phys(w, seg, (uint16_t)(off + 1))) << 8);
+}
+static inline void wr16s(ws_t *w, int seg, uint16_t off, uint16_t v) {
+    wr8(w, phys(w, seg, off), v & 0xFF);
+    wr8(w, phys(w, seg, (uint16_t)(off + 1)), v >> 8);
+}
+
+static void remap(ws_t *w) {
+    uint32_t mask = w->rom_banks - 1;
+    w->segp[0] = w->iram;
+    w->segp[1] = w->sram + ((w->io[0xC1] & 7) << 16);
+    for (int s = 2; s < 16; s++) {
+        uint32_t bank;
+        if (s == 2) bank = w->io[0xC2];
+        else if (s == 3) bank = w->io[0xC3];
+        else bank = ((w->io[0xC0] & 0x0F) << 4) | s;
+        w->segp[s] = w->rom ? w->rom + ((bank & mask) << 16) : w->dummy;
+    }
+}
+
+static void raise_irq(ws_t *w, int bit) {
+    if (w->io[0xB2] & (1 << bit)) w->irq_status |= 1 << bit;
+}
+
+/* ---------------------------------------------------------------- EEPROM (93Cxx)
+ * Las operaciones se completan al instante: el estado devuelve siempre Ready y Done a 1 (WSdev documenta
+ * esos dos bits con orden contradictorio entre paginas, asi que se ponen ambos). Direccion en palabras. */
+static inline unsigned ee_get(const uint8_t *m, int bytes, unsigned wa) {
+    unsigned o = (wa * 2) & (unsigned)(bytes - 1);
+    return m[o] | (m[o + 1] << 8);
+}
+static inline void ee_set(uint8_t *m, int bytes, unsigned wa, unsigned v) {
+    unsigned o = (wa * 2) & (unsigned)(bytes - 1);
+    m[o] = v & 0xFF; m[o + 1] = (v >> 8) & 0xFF;
+}
+
+/* Interna: el bit de control elige la operacion. Con proteccion activa solo se pueden escribir los primeros 96 bytes. */
+static void ie_ctl(ws_t *w, uint8_t v) {
+    int abits = w->color ? 10 : 6;
+    unsigned cmd = w->io[0xBC] | (w->io[0xBD] << 8), addr = cmd & ((1u << abits) - 1);
+    unsigned data = w->io[0xBA] | (w->io[0xBB] << 8);
+    int locked = w->ie_prot && addr * 2 >= 0x60;
+    if (v & 0x80) w->ie_prot = 1;
+    if (v & 0x10) w->ie_rd = ee_get(w->ieep, w->ieep_bytes, addr);
+    else if ((v & 0x20) && !locked) ee_set(w->ieep, w->ieep_bytes, addr, data);
+    else if ((v & 0x40) && !locked) ee_set(w->ieep, w->ieep_bytes, addr, 0xFFFF);
+}
+
+/* Cartucho: comando 93Cxx completo (opcode, direccion, EWEN/EWDS/WRAL/ERAL). */
+static void ce_ctl(ws_t *w, uint8_t v) {
+    if (!w->ceep_bytes || (v & 0x80) || __builtin_popcount(v & 0x70) != 1) return;
+    int abits = w->ceep_bytes == 128 ? 6 : 10;
+    unsigned cmd = w->io[0xC6] | (w->io[0xC7] << 8), addr = cmd & ((1u << abits) - 1);
+    unsigned op = (cmd >> abits) & 3, sub = (cmd >> (abits - 2)) & 3;
+    unsigned data = w->io[0xC4] | (w->io[0xC5] << 8);
+    int words = w->ceep_bytes / 2;
+    if (v & 0x10) {                                   /* READ */
+        if (op == 2) w->ce_rd = ee_get(w->ceep, w->ceep_bytes, addr);
+    } else if (v & 0x20) {                            /* WRITE / WRAL */
+        if (!w->ce_wen) return;
+        if (op == 1) ee_set(w->ceep, w->ceep_bytes, addr, data);
+        else if (op == 0 && sub == 1) for (int i = 0; i < words; i++) ee_set(w->ceep, w->ceep_bytes, i, data);
+    } else {                                          /* operaciones cortas */
+        if (op == 3) { if (w->ce_wen) ee_set(w->ceep, w->ceep_bytes, addr, 0xFFFF); }
+        else if (op == 0) {
+            if (sub == 0) w->ce_wen = 0;                                              /* EWDS */
+            else if (sub == 3) w->ce_wen = 1;                                         /* EWEN */
+            else if (sub == 2 && w->ce_wen) for (int i = 0; i < words; i++) ee_set(w->ceep, w->ceep_bytes, i, 0xFFFF);  /* ERAL */
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- DMA
+ * GDMA (0x40-0x48): se ejecuta entero al activarlo y la CPU se detiene 5 + 2*palabras ciclos. El origen no puede ser SRAM
+ * ni ROM lenta (bit 3 de 0xA0): en ese caso el DMA termina sin copiar mas. El destino es siempre IRAM.
+ * SDMA (0x4A-0x52): un byte cada 128/256/512/768 ciclos hacia el puerto 0x89 (canal 2); Hyper Voice no esta emulado
+ * (el DMA avanza pero no suena). Hold no esta emulado. */
+static void gdma_run(ws_t *w) {
+    uint32_t src = (w->io[0x40] | (w->io[0x41] << 8) | ((w->io[0x42] & 0x0F) << 16)) & 0xFFFFE;
+    uint32_t dst = (w->io[0x44] | (w->io[0x45] << 8)) & 0xFFFE;
+    uint32_t len = (w->io[0x46] | (w->io[0x47] << 8)) & 0xFFFE;
+    int dec = (w->io[0x48] & 0x40) != 0, words = 0;
+    while (len) {
+        uint32_t seg = (src >> 16) & 15;
+        if (seg == 1 || (seg >= 2 && (w->io[0xA0] & 8))) break;
+        wr8(w, dst, rd8(w, src));
+        wr8(w, (dst + 1) & 0xFFFF, rd8(w, (src + 1) & 0xFFFFF));
+        src = (src + (dec ? -2u : 2u)) & 0xFFFFE;
+        dst = (dst + (dec ? -2u : 2u)) & 0xFFFE;
+        len -= 2; words++;
+    }
+    w->io[0x40] = src & 0xFF; w->io[0x41] = (src >> 8) & 0xFF; w->io[0x42] = (src >> 16) & 0x0F;
+    w->io[0x44] = dst & 0xFF; w->io[0x45] = (dst >> 8) & 0xFF;
+    w->io[0x46] = len & 0xFF; w->io[0x47] = (len >> 8) & 0xFF;
+    w->io[0x48] &= 0x7F;
+    if (words) w->cyc -= 5 + 2 * words;
+}
+
+static void sdma_start(ws_t *w) {
+    w->sd_src = (w->io[0x4A] | (w->io[0x4B] << 8) | ((w->io[0x4C] & 0x0F) << 16)) & 0xFFFFF;
+    w->sd_len = (w->io[0x4E] | (w->io[0x4F] << 8) | ((w->io[0x50] & 0x0F) << 16)) & 0xFFFFF;
+    w->sd_acc = 0;
+    if (!w->sd_len) w->io[0x52] &= 0x7F;               /* con longitud 0 no se activa */
+}
+
+static void sdma_line(ws_t *w) {
+    uint8_t c = w->io[0x52];
+    if (!(c & 0x80)) return;
+    static const int period[4] = { 768, 512, 256, 128 };
+    int p = period[c & 3];
+    w->sd_acc += LINE_CYCLES;
+    while (w->sd_acc >= p && (w->io[0x52] & 0x80)) {
+        w->sd_acc -= p;
+        uint8_t b = rd8(w, w->sd_src);
+        if (!(c & 0x10)) w->io[0x89] = b;               /* destino: canal 2 (voz) */
+        w->sd_src = (w->sd_src + ((c & 0x40) ? 0xFFFFFu : 1u)) & 0xFFFFF;
+        if (--w->sd_len == 0) {
+            if (c & 0x08) sdma_start(w);                /* repetir: recarga desde los registros */
+            else w->io[0x52] &= 0x7F;
+        }
+    }
+}
+
+static uint8_t in8(ws_t *w, uint8_t p) {
+    switch (p) {
+    case 0x02: return (uint8_t)w->line;
+    case 0xB4: return w->irq_status;
+    case 0xB5: {
+        uint8_t sel = w->io[0xB5] & 0x70, n = 0;
+        if (sel & 0x10) n |= (w->keys >> 4) & 0xF;
+        if (sel & 0x20) n |= w->keys & 0xF;
+        if (sel & 0x40) n |= ((w->keys >> 8) & 7) << 1;
+        return sel | n;
+    }
+    case 0xBA: return w->ie_rd & 0xFF;
+    case 0xBB: return w->ie_rd >> 8;
+    case 0xBE: return 0x03 | (w->ie_prot ? 0x80 : 0);
+    case 0xC4: return w->ce_rd & 0xFF;
+    case 0xC5: return w->ce_rd >> 8;
+    case 0xC8: return w->ceep_bytes ? 0x03 : w->io[p];
+    case 0xA8: return w->hb_cnt & 0xFF;
+    case 0xA9: return w->hb_cnt >> 8;
+    case 0xAA: return w->vb_cnt & 0xFF;
+    case 0xAB: return w->vb_cnt >> 8;
+    default: return w->io[p];
+    }
+}
+
+void ws_out(ws_t *w, uint8_t p, uint8_t v) {
+#ifdef WS_TRACE
+    fprintf(stderr, "OUT %02X <- %02X  (%04X:%04X)\n", p, v, w->sr[CS], w->ip);
+#endif
+    switch (p) {
+    case 0x60:
+        w->io[p] = w->color ? v : (v & 0x0F);
+        return;
+    case 0xA0:
+        w->io[p] = (w->io[p] & 0x86) | (v & 0x79) | 1; /* bit0 = boot ROM off, no se re-activa */
+        return;
+    case 0xA2:
+        w->io[p] = v;
+        if (v & 1) w->hb_cnt = w->io[0xA4] | (w->io[0xA5] << 8);
+        if (v & 4) w->vb_cnt = w->io[0xA6] | (w->io[0xA7] << 8);
+        return;
+    case 0xA4: case 0xA5:
+        w->io[p] = v; w->hb_cnt = w->io[0xA4] | (w->io[0xA5] << 8); return;
+    case 0xA6: case 0xA7:
+        w->io[p] = v; w->vb_cnt = w->io[0xA6] | (w->io[0xA7] << 8); return;
+    case 0x8E:
+        w->io[p] = v; if (v & 8) w->lfsr = 0; return;
+    case 0xB2:
+        w->io[p] = v; w->irq_status &= v; return;
+    case 0xB6:
+        w->irq_status &= ~v; return;
+    case 0x48: w->io[p] = v; if (v & 0x80) gdma_run(w); return;
+    case 0x52: w->io[p] = v; if (v & 0x80) sdma_start(w); return;
+    case 0xBE: ie_ctl(w, v); return;
+    case 0xC8: ce_ctl(w, v); return;
+    case 0xC0: case 0xC1: case 0xC2: case 0xC3:
+        w->io[p] = v; remap(w); return;
+    default:
+        w->io[p] = v;
+    }
+}
+
+/* ---------------------------------------------------------------- CPU */
+
+static inline uint8_t *r8p(ws_t *w, int n) { return (uint8_t *)&w->r[n & 3] + (n >> 2); }
+
+static uint16_t getf(ws_t *w) {
+    return 0xF002 | w->cf | (w->pf << 2) | (w->af << 4) | (w->zf << 6) | (w->sf << 7) |
+           (w->tf << 8) | (w->iff << 9) | (w->df << 10) | (w->of << 11);
+}
+static void setf(ws_t *w, uint16_t f) {
+    w->cf = f & 1; w->pf = (f >> 2) & 1; w->af = (f >> 4) & 1; w->zf = (f >> 6) & 1;
+    w->sf = (f >> 7) & 1; w->tf = (f >> 8) & 1; w->iff = (f >> 9) & 1;
+    w->df = (f >> 10) & 1; w->of = (f >> 11) & 1;
+}
+
+static inline uint8_t fetch8(ws_t *w) { return rd8(w, phys(w, CS, w->ip++)); }
+static inline uint16_t fetch16(ws_t *w) { uint16_t l = fetch8(w); return l | (fetch8(w) << 8); }
+
+static void push(ws_t *w, uint16_t v) { w->r[SP] -= 2; wr16s(w, SS, w->r[SP], v); }
+static uint16_t pop(ws_t *w) { uint16_t v = rd16s(w, SS, w->r[SP]); w->r[SP] += 2; return v; }
+
+static void int_call(ws_t *w, int vec) {
+    push(w, getf(w)); push(w, w->sr[CS]); push(w, w->ip);
+    w->iff = 0; w->tf = 0;
+    w->ip = rd16p(w, vec * 4);
+    w->sr[CS] = rd16p(w, vec * 4 + 2);
+}
+
+static inline void szp(ws_t *w, uint32_t v, int wide) {
+    w->zf = (v & (wide ? 0xFFFF : 0xFF)) == 0;
+    w->sf = (v >> (wide ? 15 : 7)) & 1;
+    w->pf = !__builtin_parity(v & 0xFF);
+}
+
+static uint32_t alu(ws_t *w, int op, uint32_t a, uint32_t b, int wide) {
+    uint32_t mask = wide ? 0xFFFF : 0xFF, sign = wide ? 0x8000 : 0x80, r;
+    uint32_t c = (op == 2 || op == 3) ? w->cf : 0;
+    switch (op) {
+    case 0: case 2:
+        r = a + b + c;
+        w->cf = r > mask; w->af = ((a ^ b ^ r) & 0x10) != 0;
+        w->of = ((a ^ r) & (b ^ r) & sign) != 0;
+        break;
+    case 3: case 5: case 7:
+        r = a - b - c;
+        w->cf = a < b + c; w->af = ((a ^ b ^ r) & 0x10) != 0;
+        w->of = ((a ^ b) & (a ^ r) & sign) != 0;
+        break;
+    case 1: r = a | b; w->cf = w->of = w->af = 0; break;
+    case 4: r = a & b; w->cf = w->of = w->af = 0; break;
+    default: r = a ^ b; w->cf = w->of = w->af = 0; break;
+    }
+    r &= mask;
+    szp(w, r, wide);
+    return r;
+}
+
+static uint32_t shiftop(ws_t *w, int op, uint32_t v, int cnt, int wide) {
+    uint32_t mask = wide ? 0xFFFF : 0xFF, sign = wide ? 0x8000 : 0x80, orig = v, c;
+    cnt &= 0x1F;
+    if (!cnt) return v;
+    for (int i = 0; i < cnt; i++) {
+        switch (op) {
+        case 0: c = (v & sign) != 0; v = ((v << 1) | c) & mask; w->cf = c; break;
+        case 1: c = v & 1; v = (v >> 1) | (c ? sign : 0); w->cf = c; break;
+        case 2: c = (v & sign) != 0; v = ((v << 1) | w->cf) & mask; w->cf = c; break;
+        case 3: c = v & 1; v = (v >> 1) | (w->cf ? sign : 0); w->cf = c; break;
+        case 4: case 6: w->cf = (v & sign) != 0; v = (v << 1) & mask; break;
+        case 5: w->cf = v & 1; v >>= 1; break;
+        default: w->cf = v & 1; v = (v >> 1) | (v & sign); break;
+        }
+    }
+    switch (op) {
+    case 0: case 2: case 4: case 6: w->of = ((v & sign) != 0) ^ w->cf; break;
+    case 1: case 3: w->of = ((v & sign) != 0) ^ ((v & (sign >> 1)) != 0); break;
+    case 5: w->of = (orig & sign) != 0; break;
+    default: w->of = 0; break;
+    }
+    if (op >= 4) { szp(w, v, wide); w->af = 0; }
+    return v;
+}
+
+static void modrm(ws_t *w) {
+    uint8_t m = fetch8(w);
+    w->mod = m >> 6; w->reg = (m >> 3) & 7; w->rm = m & 7;
+    if (w->mod == 3) return;
+    uint16_t off = 0; int seg = DS;
+    switch (w->rm) {
+    case 0: off = w->r[BX] + w->r[SI]; break;
+    case 1: off = w->r[BX] + w->r[DI]; break;
+    case 2: off = w->r[BP] + w->r[SI]; seg = SS; break;
+    case 3: off = w->r[BP] + w->r[DI]; seg = SS; break;
+    case 4: off = w->r[SI]; break;
+    case 5: off = w->r[DI]; break;
+    case 6: if (w->mod == 0) off = fetch16(w); else { off = w->r[BP]; seg = SS; } break;
+    default: off = w->r[BX]; break;
+    }
+    if (w->mod == 1) off += (int8_t)fetch8(w);
+    else if (w->mod == 2) off += fetch16(w);
+    w->ea = off;
+    w->easeg = w->ovr >= 0 ? w->ovr : seg;
+    w->cyc -= 1;
+}
+
+static uint32_t rm_get(ws_t *w, int wide) {
+    if (w->mod == 3) return wide ? w->r[w->rm] : *r8p(w, w->rm);
+    return wide ? rd16s(w, w->easeg, w->ea) : rd8(w, phys(w, w->easeg, w->ea));
+}
+static void rm_set(ws_t *w, int wide, uint32_t v) {
+    if (w->mod == 3) { if (wide) w->r[w->rm] = v; else *r8p(w, w->rm) = v; }
+    else if (wide) wr16s(w, w->easeg, w->ea, v);
+    else wr8(w, phys(w, w->easeg, w->ea), v);
+}
+static inline uint32_t reg_get(ws_t *w, int wide) { return wide ? w->r[w->reg] : *r8p(w, w->reg); }
+static inline void reg_set(ws_t *w, int wide, uint32_t v) {
+    if (wide) w->r[w->reg] = v; else *r8p(w, w->reg) = v;
+}
+
+static int cond(ws_t *w, int c) {
+    int r;
+    switch (c >> 1) {
+    case 0: r = w->of; break;
+    case 1: r = w->cf; break;
+    case 2: r = w->zf; break;
+    case 3: r = w->cf | w->zf; break;
+    case 4: r = w->sf; break;
+    case 5: r = w->pf; break;
+    case 6: r = w->sf != w->of; break;
+    default: r = w->zf | (w->sf != w->of); break;
+    }
+    return (c & 1) ? !r : r;
+}
+
+static void do_mul(ws_t *w, int wide, int sgn, uint32_t src) {
+    if (!wide) {
+        int32_t r = sgn ? (int32_t)(int8_t)w->r[AX] * (int8_t)src : (int32_t)((w->r[AX] & 0xFF) * (src & 0xFF));
+        w->r[AX] = r & 0xFFFF;
+        w->cf = w->of = sgn ? (r != (int8_t)r) : ((r >> 8) != 0);
+    } else {
+        int64_t r = sgn ? (int64_t)(int16_t)w->r[AX] * (int16_t)src : (int64_t)w->r[AX] * (src & 0xFFFF);
+        w->r[AX] = r & 0xFFFF; w->r[DX] = (r >> 16) & 0xFFFF;
+        w->cf = w->of = sgn ? (r != (int16_t)r) : ((r >> 16) != 0);
+    }
+    w->cyc -= 4;
+}
+
+static void do_div(ws_t *w, int wide, int sgn, uint32_t src) {
+    w->cyc -= 12;
+    if (!wide) {
+        if (!(src & 0xFF)) { int_call(w, 0); return; }
+        if (sgn) {
+            int32_t n = (int16_t)w->r[AX], d = (int8_t)src, q = n / d, rem = n % d;
+            if (q > 127 || q < -127) { int_call(w, 0); return; }
+            w->r[AX] = ((rem & 0xFF) << 8) | (q & 0xFF);
+        } else {
+            uint32_t n = w->r[AX], d = src & 0xFF, q = n / d;
+            if (q > 0xFF) { int_call(w, 0); return; }
+            w->r[AX] = ((n % d) << 8) | q;
+        }
+    } else {
+        if (!(src & 0xFFFF)) { int_call(w, 0); return; }
+        if (sgn) {
+            int32_t n = (int32_t)(((uint32_t)w->r[DX] << 16) | w->r[AX]), d = (int16_t)src;
+            if (n == INT32_MIN && d == -1) { int_call(w, 0); return; }
+            int32_t q = n / d, rem = n % d;
+            if (q > 32767 || q < -32767) { int_call(w, 0); return; }
+            w->r[AX] = q & 0xFFFF; w->r[DX] = rem & 0xFFFF;
+        } else {
+            uint32_t n = ((uint32_t)w->r[DX] << 16) | w->r[AX], d = src & 0xFFFF, q = n / d;
+            if (q > 0xFFFF) { int_call(w, 0); return; }
+            w->r[AX] = q; w->r[DX] = n % d;
+        }
+    }
+}
+
+static void do_string(ws_t *w, int op, int rep) {
+    int wide = op & 1, sz = wide ? 2 : 1;
+    int step = w->df ? -sz : sz;
+    int srcseg = w->ovr >= 0 ? w->ovr : DS;
+    int base = op & 0xFE;
+    for (;;) {
+        if (rep && w->r[CX] == 0) break;
+        switch (base) {
+        case 0xA4: /* MOVS */
+            if (wide) wr16s(w, ES, w->r[DI], rd16s(w, srcseg, w->r[SI]));
+            else wr8(w, phys(w, ES, w->r[DI]), rd8(w, phys(w, srcseg, w->r[SI])));
+            w->r[SI] += step; w->r[DI] += step; break;
+        case 0xA6: { /* CMPS */
+            uint32_t a = wide ? rd16s(w, srcseg, w->r[SI]) : rd8(w, phys(w, srcseg, w->r[SI]));
+            uint32_t b = wide ? rd16s(w, ES, w->r[DI]) : rd8(w, phys(w, ES, w->r[DI]));
+            alu(w, 7, a, b, wide);
+            w->r[SI] += step; w->r[DI] += step; break; }
+        case 0xAA: /* STOS */
+            if (wide) wr16s(w, ES, w->r[DI], w->r[AX]);
+            else wr8(w, phys(w, ES, w->r[DI]), w->r[AX] & 0xFF);
+            w->r[DI] += step; break;
+        case 0xAC: /* LODS */
+            if (wide) w->r[AX] = rd16s(w, srcseg, w->r[SI]);
+            else *r8p(w, 0) = rd8(w, phys(w, srcseg, w->r[SI]));
+            w->r[SI] += step; break;
+        default: { /* SCAS */
+            uint32_t b = wide ? rd16s(w, ES, w->r[DI]) : rd8(w, phys(w, ES, w->r[DI]));
+            alu(w, 7, wide ? w->r[AX] : (w->r[AX] & 0xFF), b, wide);
+            w->r[DI] += step; break; }
+        }
+        w->cyc -= 2;
+        if (!rep) break;
+        w->r[CX]--;
+        if (base == 0xA6 || base == 0xAE) {
+            if (rep == 1 && !w->zf) break;   /* REPZ */
+            if (rep == 2 && w->zf) break;    /* REPNZ */
+        }
+    }
+}
+
+static void cpu_step(ws_t *w) {
+    int rep = 0;
+    uint8_t op;
+#ifdef WS_PROFILE
+    w->icount++;
+#endif
+    w->ovr = -1;
+    w->cyc -= 2;
+#ifdef WS_TRACE
+    { static int n; if (n < WS_TRACE) { fprintf(stderr, "%04X:%04X %02X AX=%04X BX=%04X CX=%04X DX=%04X SP=%04X\n", w->sr[CS], w->ip, rd8(w, phys(w, CS, w->ip)), w->r[AX], w->r[BX], w->r[CX], w->r[DX], w->r[SP]); n++; } }
+#endif
+    for (;;) {
+        op = fetch8(w);
+        switch (op) {
+        case 0x26: w->ovr = ES; continue;
+        case 0x2E: w->ovr = CS; continue;
+        case 0x36: w->ovr = SS; continue;
+        case 0x3E: w->ovr = DS; continue;
+        case 0xF0: continue;
+        case 0xF2: rep = 2; continue;
+        case 0xF3: rep = 1; continue;
+        }
+        break;
+    }
+
+    if (op < 0x40 && (op & 7) < 6) {
+        int a = (op >> 3) & 7, form = op & 7;
+        uint32_t x, y, r;
+        switch (form) {
+        case 0: case 1: modrm(w); x = rm_get(w, form); y = reg_get(w, form);
+            r = alu(w, a, x, y, form); if (a != 7) rm_set(w, form, r); break;
+        case 2: case 3: modrm(w); x = reg_get(w, form - 2); y = rm_get(w, form - 2);
+            r = alu(w, a, x, y, form - 2); if (a != 7) reg_set(w, form - 2, r); break;
+        case 4: x = w->r[AX] & 0xFF; r = alu(w, a, x, fetch8(w), 0);
+            if (a != 7) *r8p(w, 0) = r;
+            break;
+        default: r = alu(w, a, w->r[AX], fetch16(w), 1); if (a != 7) w->r[AX] = r; break;
+        }
+        return;
+    }
+
+    switch (op) {
+    case 0x06: push(w, w->sr[ES]); break;
+    case 0x0E: push(w, w->sr[CS]); break;
+    case 0x16: push(w, w->sr[SS]); break;
+    case 0x1E: push(w, w->sr[DS]); break;
+    case 0x07: w->sr[ES] = pop(w); break;
+    case 0x17: w->sr[SS] = pop(w); break;
+    case 0x1F: w->sr[DS] = pop(w); break;
+    case 0x0F: break; /* extension V30 no usada en WS */
+    case 0x27: { /* DAA */
+        uint8_t al = w->r[AX] & 0xFF, old = al; int oc = w->cf;
+        w->cf = 0;
+        if ((al & 0xF) > 9 || w->af) { w->cf = oc | (al > 0xF9); al += 6; w->af = 1; } else w->af = 0;
+        if (old > 0x99 || oc) { al += 0x60; w->cf = 1; } else w->cf = 0;
+        *r8p(w, 0) = al; szp(w, al, 0); break; }
+    case 0x2F: { /* DAS */
+        uint8_t al = w->r[AX] & 0xFF, old = al; int oc = w->cf;
+        w->cf = 0;
+        if ((al & 0xF) > 9 || w->af) { w->cf = oc | (al < 6); al -= 6; w->af = 1; } else w->af = 0;
+        if (old > 0x99 || oc) { al -= 0x60; w->cf = 1; }
+        *r8p(w, 0) = al; szp(w, al, 0); break; }
+    case 0x37: /* AAA */
+        if ((w->r[AX] & 0xF) > 9 || w->af) { w->r[AX] += 0x106; w->af = w->cf = 1; } else w->af = w->cf = 0;
+        w->r[AX] &= 0xFF0F; break;
+    case 0x3F: /* AAS */
+        if ((w->r[AX] & 0xF) > 9 || w->af) { w->r[AX] -= 6; w->r[AX] = (w->r[AX] & 0xFF) | (((w->r[AX] >> 8) - 1) << 8); w->af = w->cf = 1; }
+        else w->af = w->cf = 0;
+        w->r[AX] &= 0xFF0F; break;
+    case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: {
+        int c = w->cf; w->r[op & 7] = alu(w, 0, w->r[op & 7], 1, 1); w->cf = c; break; }
+    case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C: case 0x4D: case 0x4E: case 0x4F: {
+        int c = w->cf; w->r[op & 7] = alu(w, 5, w->r[op & 7], 1, 1); w->cf = c; break; }
+    case 0x50: case 0x51: case 0x52: case 0x53: case 0x55: case 0x56: case 0x57: push(w, w->r[op & 7]); break;
+    case 0x54: push(w, w->r[SP] - 2); break; /* 186+: empuja SP ya decrementado */
+    case 0x58: case 0x59: case 0x5A: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x5F: w->r[op & 7] = pop(w); break;
+    case 0x60: { uint16_t sp = w->r[SP]; push(w, w->r[AX]); push(w, w->r[CX]); push(w, w->r[DX]); push(w, w->r[BX]);
+        push(w, sp); push(w, w->r[BP]); push(w, w->r[SI]); push(w, w->r[DI]); break; }
+    case 0x61: w->r[DI] = pop(w); w->r[SI] = pop(w); w->r[BP] = pop(w); pop(w);
+        w->r[BX] = pop(w); w->r[DX] = pop(w); w->r[CX] = pop(w); w->r[AX] = pop(w); break;
+    case 0x62: modrm(w); break; /* BOUND: ignorado */
+    case 0x68: push(w, fetch16(w)); break;
+    case 0x6A: push(w, (int16_t)(int8_t)fetch8(w)); break;
+    case 0x69: case 0x6B: {
+        modrm(w); int32_t s = (int16_t)rm_get(w, 1);
+        int32_t i = op == 0x69 ? (int16_t)fetch16(w) : (int8_t)fetch8(w);
+        int32_t r = s * i; w->r[w->reg] = r & 0xFFFF; w->cf = w->of = (r != (int16_t)r); w->cyc -= 3; break; }
+    case 0x6C: case 0x6D: case 0x6E: case 0x6F: break; /* INS/OUTS: TODO */
+    case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x77:
+    case 0x78: case 0x79: case 0x7A: case 0x7B: case 0x7C: case 0x7D: case 0x7E: case 0x7F: {
+        int8_t d = fetch8(w); if (cond(w, op & 15)) { w->ip += d; w->cyc -= 3; } break; }
+    case 0x80: case 0x81: case 0x82: case 0x83: {
+        int wide = op & 1; modrm(w);
+        uint32_t x = rm_get(w, wide), y;
+        if (op == 0x81) y = fetch16(w);
+        else if (op == 0x83) y = (uint16_t)(int16_t)(int8_t)fetch8(w);
+        else y = fetch8(w);
+        uint32_t r = alu(w, w->reg, x, wide ? y : (y & 0xFF), wide);
+        if (w->reg != 7) rm_set(w, wide, r);
+        break; }
+    case 0x84: case 0x85: { int wide = op & 1; modrm(w); alu(w, 4, rm_get(w, wide), reg_get(w, wide), wide); break; }
+    case 0x86: case 0x87: { int wide = op & 1; modrm(w); uint32_t a = rm_get(w, wide), b = reg_get(w, wide);
+        rm_set(w, wide, b); reg_set(w, wide, a); break; }
+    case 0x88: case 0x89: { int wide = op & 1; modrm(w); rm_set(w, wide, reg_get(w, wide)); break; }
+    case 0x8A: case 0x8B: { int wide = op & 1; modrm(w); reg_set(w, wide, rm_get(w, wide)); break; }
+    case 0x8C: modrm(w); rm_set(w, 1, w->sr[w->reg & 3]); break;
+    case 0x8D: modrm(w); w->r[w->reg] = w->ea; break;
+    case 0x8E: modrm(w); w->sr[w->reg & 3] = rm_get(w, 1); break;
+    case 0x8F: { uint16_t v = pop(w); modrm(w); rm_set(w, 1, v); break; }
+    case 0x90: break;
+    case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: {
+        uint16_t t = w->r[AX]; w->r[AX] = w->r[op & 7]; w->r[op & 7] = t; break; }
+    case 0x98: w->r[AX] = (int16_t)(int8_t)(w->r[AX] & 0xFF); break;
+    case 0x99: w->r[DX] = (w->r[AX] & 0x8000) ? 0xFFFF : 0; break;
+    case 0x9A: { uint16_t o = fetch16(w), s = fetch16(w); push(w, w->sr[CS]); push(w, w->ip);
+        w->ip = o; w->sr[CS] = s; w->cyc -= 4; break; }
+    case 0x9B: break;
+    case 0x9C: push(w, getf(w)); break;
+    case 0x9D: setf(w, pop(w)); break;
+    case 0x9E: { uint8_t f = w->r[AX] >> 8; w->cf = f & 1; w->pf = (f >> 2) & 1; w->af = (f >> 4) & 1;
+        w->zf = (f >> 6) & 1; w->sf = (f >> 7) & 1; break; }
+    case 0x9F: w->r[AX] = (w->r[AX] & 0xFF) | ((getf(w) & 0xFF) << 8); break;
+    case 0xA0: { uint16_t o = fetch16(w); *r8p(w, 0) = rd8(w, phys(w, w->ovr >= 0 ? w->ovr : DS, o)); break; }
+    case 0xA1: { uint16_t o = fetch16(w); w->r[AX] = rd16s(w, w->ovr >= 0 ? w->ovr : DS, o); break; }
+    case 0xA2: { uint16_t o = fetch16(w); wr8(w, phys(w, w->ovr >= 0 ? w->ovr : DS, o), w->r[AX] & 0xFF); break; }
+    case 0xA3: { uint16_t o = fetch16(w); wr16s(w, w->ovr >= 0 ? w->ovr : DS, o, w->r[AX]); break; }
+    case 0xA4: case 0xA5: case 0xA6: case 0xA7:
+    case 0xAA: case 0xAB: case 0xAC: case 0xAD: case 0xAE: case 0xAF: do_string(w, op, rep); break;
+    case 0xA8: alu(w, 4, w->r[AX] & 0xFF, fetch8(w), 0); break;
+    case 0xA9: alu(w, 4, w->r[AX], fetch16(w), 1); break;
+    case 0xB0: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7: *r8p(w, op & 7) = fetch8(w); break;
+    case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBC: case 0xBD: case 0xBE: case 0xBF: w->r[op & 7] = fetch16(w); break;
+    case 0xC0: case 0xC1: case 0xD0: case 0xD1: case 0xD2: case 0xD3: {
+        int wide = op & 1; modrm(w);
+        uint32_t v = rm_get(w, wide);
+        int cnt = (op <= 0xC1) ? fetch8(w) : (op & 2) ? (w->r[CX] & 0xFF) : 1;
+        rm_set(w, wide, shiftop(w, w->reg, v, cnt, wide));
+        w->cyc -= cnt & 0x1F; break; }
+    case 0xC2: { uint16_t n = fetch16(w); w->ip = pop(w); w->r[SP] += n; w->cyc -= 3; break; }
+    case 0xC3: w->ip = pop(w); w->cyc -= 3; break;
+    case 0xC4: case 0xC5: { modrm(w); w->r[w->reg] = rd16s(w, w->easeg, w->ea);
+        w->sr[op == 0xC4 ? ES : DS] = rd16s(w, w->easeg, w->ea + 2); break; }
+    case 0xC6: case 0xC7: { int wide = op & 1; modrm(w); rm_set(w, wide, wide ? fetch16(w) : fetch8(w)); break; }
+    case 0xC8: { uint16_t sz = fetch16(w); int lvl = fetch8(w) & 31;
+        push(w, w->r[BP]); uint16_t fp = w->r[SP];
+        for (int i = 1; i < lvl; i++) { w->r[BP] -= 2; push(w, rd16s(w, SS, w->r[BP])); }
+        if (lvl) push(w, fp);
+        w->r[BP] = fp; w->r[SP] -= sz; break; }
+    case 0xC9: w->r[SP] = w->r[BP]; w->r[BP] = pop(w); break;
+    case 0xCA: { uint16_t n = fetch16(w); w->ip = pop(w); w->sr[CS] = pop(w); w->r[SP] += n; w->cyc -= 4; break; }
+    case 0xCB: w->ip = pop(w); w->sr[CS] = pop(w); w->cyc -= 4; break;
+    case 0xCC: int_call(w, 3); break;
+    case 0xCD: int_call(w, fetch8(w)); break;
+    case 0xCE: if (w->of) int_call(w, 4); break;
+    case 0xCF: w->ip = pop(w); w->sr[CS] = pop(w); setf(w, pop(w)); w->cyc -= 4; break;
+    case 0xD4: { uint8_t b = fetch8(w); if (!b) { int_call(w, 0); break; }
+        uint8_t al = w->r[AX] & 0xFF; w->r[AX] = ((al / b) << 8) | (al % b); szp(w, w->r[AX] & 0xFF, 0); break; }
+    case 0xD5: { uint8_t b = fetch8(w); uint8_t al = (w->r[AX] & 0xFF) + ((w->r[AX] >> 8) * b);
+        w->r[AX] = al; szp(w, al, 0); break; }
+    case 0xD6: case 0xD7: *r8p(w, 0) = rd8(w, phys(w, w->ovr >= 0 ? w->ovr : DS, (uint16_t)(w->r[BX] + (w->r[AX] & 0xFF)))); break;
+    case 0xD8: case 0xD9: case 0xDA: case 0xDB: case 0xDC: case 0xDD: case 0xDE: case 0xDF: modrm(w); break;
+    case 0xE0: case 0xE1: case 0xE2: case 0xE3: {
+        int8_t d = fetch8(w); int take;
+        if (op == 0xE3) take = w->r[CX] == 0;
+        else {
+            w->r[CX]--; take = w->r[CX] != 0;
+            if (op == 0xE0) take = take && !w->zf; else if (op == 0xE1) take = take && w->zf;
+        }
+        if (take) { w->ip += d; w->cyc -= 3; } break; }
+    case 0xE4: *r8p(w, 0) = in8(w, fetch8(w)); break;
+    case 0xE5: { uint8_t p = fetch8(w); w->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
+    case 0xE6: ws_out(w, fetch8(w), w->r[AX] & 0xFF); break;
+    case 0xE7: { uint8_t p = fetch8(w); ws_out(w, p, w->r[AX] & 0xFF); ws_out(w, p + 1, w->r[AX] >> 8); break; }
+    case 0xE8: { int16_t d = fetch16(w); push(w, w->ip); w->ip += d; w->cyc -= 3; break; }
+    case 0xE9: { int16_t d = fetch16(w); w->ip += d; w->cyc -= 3; break; }
+    case 0xEA: { uint16_t o = fetch16(w), s = fetch16(w); w->ip = o; w->sr[CS] = s; w->cyc -= 4; break; }
+    case 0xEB: { int8_t d = fetch8(w); w->ip += d; w->cyc -= 3; break; }
+    case 0xEC: *r8p(w, 0) = in8(w, w->r[DX] & 0xFF); break;
+    case 0xED: { uint8_t p = w->r[DX]; w->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
+    case 0xEE: ws_out(w, w->r[DX] & 0xFF, w->r[AX] & 0xFF); break;
+    case 0xEF: { uint8_t p = w->r[DX]; ws_out(w, p, w->r[AX] & 0xFF); ws_out(w, p + 1, w->r[AX] >> 8); break; }
+    case 0xF4: w->halted = 1; break;
+    case 0xF5: w->cf ^= 1; break;
+    case 0xF6: case 0xF7: {
+        int wide = op & 1; modrm(w);
+        uint32_t v = rm_get(w, wide);
+        switch (w->reg) {
+        case 0: case 1: alu(w, 4, v, wide ? fetch16(w) : fetch8(w), wide); break;
+        case 2: rm_set(w, wide, ~v); break;
+        case 3: rm_set(w, wide, alu(w, 5, 0, v, wide)); w->cf = (v & (wide ? 0xFFFF : 0xFF)) != 0; break;
+        case 4: do_mul(w, wide, 0, v); break;
+        case 5: do_mul(w, wide, 1, v); break;
+        case 6: do_div(w, wide, 0, v); break;
+        default: do_div(w, wide, 1, v); break;
+        }
+        break; }
+    case 0xF8: w->cf = 0; break;
+    case 0xF9: w->cf = 1; break;
+    case 0xFA: w->iff = 0; break;
+    case 0xFB: w->iff = 1; break;
+    case 0xFC: w->df = 0; break;
+    case 0xFD: w->df = 1; break;
+    case 0xFE: { modrm(w); uint32_t v = rm_get(w, 0); int c = w->cf;
+        if (w->reg == 0) rm_set(w, 0, alu(w, 0, v, 1, 0)); else rm_set(w, 0, alu(w, 5, v, 1, 0));
+        w->cf = c; break; }
+    case 0xFF: {
+        modrm(w);
+        switch (w->reg) {
+        case 0: { uint32_t v = rm_get(w, 1); int c = w->cf; rm_set(w, 1, alu(w, 0, v, 1, 1)); w->cf = c; break; }
+        case 1: { uint32_t v = rm_get(w, 1); int c = w->cf; rm_set(w, 1, alu(w, 5, v, 1, 1)); w->cf = c; break; }
+        case 2: { uint16_t t = rm_get(w, 1); push(w, w->ip); w->ip = t; w->cyc -= 3; break; }
+        case 3: if (w->mod != 3) { uint16_t o = rd16s(w, w->easeg, w->ea), s = rd16s(w, w->easeg, w->ea + 2);
+                push(w, w->sr[CS]); push(w, w->ip); w->ip = o; w->sr[CS] = s; w->cyc -= 4; } break;
+        case 4: w->ip = rm_get(w, 1); w->cyc -= 3; break;
+        case 5: if (w->mod != 3) { w->ip = rd16s(w, w->easeg, w->ea); w->sr[CS] = rd16s(w, w->easeg, w->ea + 2); w->cyc -= 4; } break;
+        default: push(w, rm_get(w, 1)); break;
+        }
+        break; }
+    default:
+#ifdef WS_TRACE
+        fprintf(stderr, "OPCODE NO IMPLEMENTADO %02X en %04X:%04X\n", op, w->sr[CS], (uint16_t)(w->ip - 1));
+#endif
+        break;
+    }
+}
+
+/* ---------------------------------------------------------------- video */
+
+static void build_tables(void) {
+    if (col12_ready) return;
+    for (int i = 0; i < 4096; i++) {
+        int r = (i >> 8) & 15, g = (i >> 4) & 15, b = i & 15;
+        col12[i] = (uint16_t)(((r * 31 / 15) << 11) | ((g * 63 / 15) << 5) | (b * 31 / 15));
+    }
+    for (int b = 0; b < 256; b++) {
+        uint32_t v = 0;
+        for (int x = 0; x < 8; x++) v |= (uint32_t)((b >> (7 - x)) & 1) << (28 - 4 * x);
+        exp8[b] = v;
+    }
+    col12_ready = 1;
+}
+
+static inline uint16_t gray565(int shade) {  /* 0 = blanco, 15 = negro; mismo convertidor que el color */
+    return col12[(15 - shade) * 0x111];
+}
+
+/* Color de paleta en 12 bits (0x0RGB) */
+static uint16_t pal12(const ws_t *w, int pal, int c) {
+    if (w->color) {
+        const uint8_t *p = w->iram + 0xFE00 + pal * 32 + c * 2;
+        return (p[0] | (p[1] << 8)) & 0xFFF;
+    } else {
+        uint8_t b = w->io[0x20 + pal * 2 + (c >> 1)];
+        int shade = ((c & 1) ? b >> 4 : b) & 7;
+        uint8_t pool = w->io[0x1C + (shade >> 1)];
+        return (uint16_t)((15 - (((shade & 1) ? pool >> 4 : pool) & 15)) * 0x111);
+    }
+}
+
+/* Cache de paleta: pcache[pal*16 + color] en RGB565 y pcache12 en 12 bits. Se reconstruye solo si cambian
+ * los registros; devuelve 1 si hubo cambios. */
+static int refresh_pal(ws_t *w) {
+    if (w->color) {
+        const uint8_t *p = w->iram + 0xFE00;
+        if (w->pvalid == 2 && !memcmp(p, w->pshadow, 512)) return 0;
+        memcpy(w->pshadow, p, 512);
+        w->pvalid = 2;
+        for (int i = 0; i < 256; i++) {
+            w->pcache12[i] = (p[i * 2] | (p[i * 2 + 1] << 8)) & 0xFFF;
+            w->pcache[i] = col12[w->pcache12[i]];
+        }
+    } else {
+        const uint8_t *p = w->io + 0x1C;
+        if (w->pvalid == 1 && !memcmp(p, w->pshadow, 36)) return 0;
+        memcpy(w->pshadow, p, 36);
+        w->pvalid = 1;
+        for (int pal = 0; pal < 16; pal++)
+            for (int c = 0; c < 4; c++) {
+                w->pcache12[pal * 16 + c] = pal12(w, pal, c);
+                w->pcache[pal * 16 + c] = col12[w->pcache12[pal * 16 + c]];
+            }
+    }
+    return 1;
+}
+
+/* Fila de 8 pixeles de un tile como 8 nibbles (pixel 0 = nibble alto). m = modo de color del puerto 0x60. */
+static inline uint32_t tile_pix(const ws_t *w, int tile, int row, int m) {
+    if (m & 0x40) {
+        const uint8_t *t = w->iram + 0x4000 + tile * 32 + row * 4;
+        if (m & 0x20) return ((uint32_t)t[0] << 24) | ((uint32_t)t[1] << 16) | ((uint32_t)t[2] << 8) | t[3];
+        return exp8[t[0]] | (exp8[t[1]] << 1) | (exp8[t[2]] << 2) | (exp8[t[3]] << 3);
+    }
+    const uint8_t *t = w->iram + 0x2000 + tile * 16 + row * 2;
+    return exp8[t[0]] | (exp8[t[1]] << 1);
+}
+
+static void draw_layer(ws_t *w, int y, uint32_t map, int scx, int scy, int fg, int m, uint32_t trmask,
+                       uint16_t *line, uint8_t *opq) {
+    int sy = (y + scy) & 255, trow = sy >> 3, row = sy & 7;
+    const uint8_t *mp = w->iram + (map & 0xF800) + trow * 64;
+    int x = 0, sx = scx & 255;
+    /* ventana de la pantalla 2 (puerto 0x00 bit 5 = activar, bit 4 = 0 dentro / 1 fuera; coordenadas inclusivas) */
+    int wmode = 0, wx1 = 0, wx2 = 0, yin = 0;
+    if (fg && (w->io[0x00] & 0x20)) {
+        wmode = (w->io[0x00] & 0x10) ? 2 : 1;
+        wx1 = w->io[0x08]; wx2 = w->io[0x0A];
+        yin = y >= w->io[0x09] && y <= w->io[0x0B];
+    }
+    while (x < WS_W) {
+        int px = sx & 7;
+        const uint8_t *ep = mp + ((sx >> 3) << 1);
+        uint16_t e = ep[0] | (ep[1] << 8);
+        int tile = e & 0x1FF, pal = (e >> 9) & 15;
+        if (w->color) tile |= ((e >> 13) & 1) << 9;
+        uint32_t pix = tile_pix(w, tile, (e & 0x8000) ? 7 - row : row, m);
+        const uint16_t *pc = w->pcache + pal * 16;
+        int hf = (e & 0x4000) != 0, tr = (trmask >> pal) & 1;
+        int n = 8 - px;
+        if (n > WS_W - x) n = WS_W - x;
+        if (!fg) {                                    /* BG: sin transparencia ni mascara de opacidad */
+            uint16_t *d = line + x;
+            if (!hf) for (int i = 0; i < n; i++) d[i] = pc[(pix >> (28 - 4 * (px + i))) & 15];
+            else     for (int i = 0; i < n; i++) d[i] = pc[(pix >> (4 * (px + i))) & 15];
+        } else if (!(tr && pix == 0)) {               /* FG: un tile vacio y transparente no pinta nada */
+            for (int i = 0; i < n; i++) {
+                int c = (pix >> (hf ? 4 * (px + i) : 28 - 4 * (px + i))) & 15;
+                if (c == 0 && tr) continue;
+                if (wmode) {
+                    int in = yin && x + i >= wx1 && x + i <= wx2;
+                    if ((wmode == 1) != in) continue;
+                }
+                opq[x + i] = 1;
+                line[x + i] = pc[c];
+            }
+        }
+        x += n;
+        sx = (sx + n) & 255;
+    }
+}
+
+static void draw_sprites(ws_t *w, int y, int m, uint32_t trmask, uint16_t *line, const uint8_t *opq) {
+    const uint8_t *oam = w->iram + ((w->io[0x04] & 0x3F) << 9);
+    int first = w->io[0x05] & 127, n = w->io[0x06];
+    if (n > 128) n = 128;
+    /* ventana de sprites (puerto 0x00 bit 3): cada sprite elige con el bit 12 de su atributo si se ve dentro (0) o fuera (1) */
+    int swin = (w->io[0x00] & 8) != 0, sx1 = w->io[0x0C], sx2 = w->io[0x0E];
+    int syin = y >= w->io[0x0D] && y <= w->io[0x0F];
+    for (int i = n - 1; i >= 0; i--) {
+        const uint8_t *s = oam + ((first + i) & 127) * 4;
+        int ry = (y - s[2]) & 255;
+        if (ry >= 8) continue;
+        uint16_t attr = s[0] | (s[1] << 8);
+        int pal = 8 + ((attr >> 9) & 7);
+        uint32_t pix = tile_pix(w, attr & 0x1FF, (attr & 0x8000) ? 7 - ry : ry, m);
+        const uint16_t *pc = w->pcache + pal * 16;
+        int hf = (attr & 0x4000) != 0, tr = (trmask >> pal) & 1, over = (attr & 0x2000) != 0;
+        for (int px = 0; px < 8; px++) {
+            int x = (s[3] + px) & 255;
+            if (x >= 248) x -= 256;
+            if (x < 0 || x >= WS_W) continue;
+            int c = (pix >> (28 - 4 * (hf ? 7 - px : px))) & 15;
+            if (c == 0 && tr) continue;
+            if (swin && ((attr & 0x1000) != 0) == (syin && x >= sx1 && x <= sx2)) continue;
+            if (!over && opq[x]) continue;
+            line[x] = pc[c];
+        }
+    }
+}
+
+static void render_line(ws_t *w, int y) {
+    uint16_t *line = w->fb + y * WS_STRIDE;
+    uint8_t opq[WS_W];
+    uint8_t d = w->io[0x00];
+    if (!(w->io[0x14] & 1)) { for (int x = 0; x < WS_W; x++) line[x] = 0xFFFF; return; }
+    refresh_pal(w);
+    uint8_t bg = w->io[0x01];
+    uint16_t bgc;
+    if (w->color) bgc = w->pcache[(bg >> 4) * 16 + (bg & 15)];
+    else { uint8_t pool = w->io[0x1C + ((bg & 7) >> 1)]; bgc = gray565(((bg & 1) ? pool >> 4 : pool) & 15); }
+    for (int x = 0; x < WS_W; x++) line[x] = bgc;
+    int m = w->color ? (w->io[0x60] & 0xE0) : 0;
+    uint32_t trmask = w->color ? 0xFFFFu : 0xF0F0u;     /* paletas con color 0 transparente */
+    if (d & 3) memset(opq, 0, sizeof opq);
+    if (d & 1) draw_layer(w, y, (w->io[0x07] & 0x0F) << 11, w->io[0x10], w->io[0x11], 0, m, trmask, line, opq);
+    if (d & 2) draw_layer(w, y, ((w->io[0x07] >> 4) & 0x0F) << 11, w->io[0x12], w->io[0x13], 1, m, trmask, line, opq);
+    if (d & 4) draw_sprites(w, y, m, trmask, line, opq);
+}
+
+/* ---------------------------------------------------------------- tiles y escena */
+
+static void decode_tile_to(ws_t *w, int t, int m, uint8_t *cache, uint8_t *empty) {
+    uint8_t *o = cache + t * 64;
+    uint32_t any = 0;
+    for (int row = 0; row < 8; row++) {
+        uint32_t pix = tile_pix(w, t, row, m);
+        any |= pix;
+        for (int x = 0; x < 8; x++) o[row * 8 + x] = (pix >> (28 - 4 * x)) & 15;
+    }
+    empty[t] = (any == 0);
+}
+static void decode_tile(ws_t *w, int t, int m) { decode_tile_to(w, t, m, w->tcache, w->tempty); }
+
+/* Detecta cambios reales en los datos de tiles y re-decodifica solo lo cambiado. Devuelve 1 si hubo cambios. */
+static int tiles_sync(ws_t *w) {
+    int m = w->color ? (w->io[0x60] & 0xE0) : 0;
+    int mode = m & 0x60, mode4 = (m & 0x40) != 0;
+    int ntile = w->color ? 1024 : 512;
+    ws_scene_t *sc = &w->scene;
+    int changed = 0;
+    if (!w->tinit || w->tmode != mode) {
+        memcpy(w->tshadow, w->iram + 0x2000, sizeof w->tshadow);
+        memset(w->tneed, 1, sizeof w->tneed);
+        for (int p = 0x20; p < 0xC0; p++) w->dpage[p] &= ~1;
+        w->tinit = 1; w->tmode = mode; sc->all_dirty = 1; changed = 1;
+    } else {
+        for (int p = 0x20; p < 0xC0; p++) {
+            if (!(w->dpage[p] & 1)) continue;
+            w->dpage[p] &= ~1;
+            uint8_t *sh = w->tshadow + (p - 0x20) * 256;
+            if (!memcmp(w->iram + p * 256, sh, 256)) continue;
+            memcpy(sh, w->iram + p * 256, 256);
+            changed = 1;
+            if (!mode4) { int f = (p - 0x20) * 16; for (int k = 0; k < 16 && f + k < 1024; k++) w->tneed[f + k] = 1; }
+            else if (p >= 0x40) { int f = (p - 0x40) * 8; for (int k = 0; k < 8; k++) w->tneed[f + k] = 1; }
+        }
+    }
+    if (w->tpending) { w->tpending = 0; changed = 1; }     /* cambios detectados a mitad del frame anterior */
+    if (changed) {
+        for (int t = 0; t < ntile; t++) {
+            if (!w->tneed[t]) continue;
+            w->tneed[t] = 0;
+            decode_tile(w, t, m);
+            if (sc->ndirty < 1024) sc->dirty[sc->ndirty++] = (uint16_t)t; else sc->all_dirty = 1;
+        }
+    }
+    return changed;
+}
+
+/* Cambios de tiles con el frame en curso. Los tiles cambiados pasan a la version B (atlas B) desde la banda
+ * que se abrira ahora; el atlas A conserva el estado de inicio de frame para las lineas ya descritas.
+ * Devuelve 0 = nada, 1 = versiones nuevas (hay que partir la banda), -1 = no representable (a software). */
+static int tiles_midframe(ws_t *w) {
+    int m = w->color ? (w->io[0x60] & 0xE0) : 0;
+    int mode = m & 0x60, mode4 = (m & 0x40) != 0;
+    int ntile = w->color ? 1024 : 512;
+    ws_scene_t *sc = &w->scene;
+    int any = 0, bad = 0;
+    /* ¿alguna pagina de tiles sucia? lecturas de 64 bits sobre dpage[0x20..0xBF] (bit0) */
+    const uint64_t *dp = (const uint64_t *)(const void *)&w->dpage[0x20];
+    uint64_t acc = 0;
+    for (int i = 0; i < 20; i++) acc |= dp[i];
+    if (!(acc & 0x0101010101010101ull)) return 0;
+    if (w->tmode != mode) {                         /* cambio de modo de tiles a mitad de frame */
+        for (int p = 0x20; p < 0xC0; p++) w->dpage[p] &= ~1;
+        return -1;
+    }
+    for (int p = 0x20; p < 0xC0; p++) {
+        if (!(w->dpage[p] & 1)) continue;
+        w->dpage[p] &= ~1;
+        uint8_t *sh = w->tshadow + (p - 0x20) * 256;
+        const uint8_t *cur = w->iram + p * 256;
+        if (!memcmp(cur, sh, 256)) continue;
+        int first, per, size;
+        if (!mode4) { first = (p - 0x20) * 16; per = 16; size = 16; }
+        else if (p >= 0x40) { first = (p - 0x40) * 8; per = 8; size = 32; }
+        else { memcpy(sh, cur, 256); continue; }
+        for (int k = 0; k < per; k++) {
+            int t = first + k;
+            if (t >= ntile) break;
+            if (!memcmp(cur + k * size, sh + k * size, size)) continue;
+            w->tneed[t] = 1; w->tpending = 1;        /* el atlas A lo recibira al empezar el proximo frame */
+            if (w->tvb[t] != 0xFF) { bad = 1; continue; }   /* ya tenia version B: segunda reescritura en este frame */
+            decode_tile_to(w, t, m, w->tcacheB, w->temptyB);
+            w->tvb[t] = (uint8_t)sc->nbands;         /* aplica desde la banda siguiente */
+            sc->dirtyB[sc->ndirtyB++] = (uint16_t)t;
+            any = 1;
+        }
+        memcpy(sh, cur, 256);
+    }
+    return bad ? -1 : any;
+}
+
+static void scene_pal(ws_t *w) {
+    ws_scene_t *sc = &w->scene;
+    for (int p = 0; p < 16; p++) {
+        int tr = w->color ? 1 : ((p & 4) != 0);          /* paleta con color 0 transparente */
+        for (int c = 0; c < 16; c++) {
+            uint16_t v = w->pcache12[p * 16 + c];
+            sc->pal[p * 16 + c] = 0xF000 | v;
+            sc->pal[256 + p * 16 + c] = (c == 0 && tr) ? v : (0xF000 | v);
+        }
+    }
+}
+
+static int gen_layer(const ws_t *w, const uint8_t *map, int scx, int scy, int fg, int y0, int y1, ws_quad_t *tmp, int bi) {
+    uint32_t trmask = w->color ? 0xFFFFu : 0xF0F0u;
+    int n = 0;
+    for (int r = (y0 + scy) >> 3; r * 8 - scy < y1; r++) {
+        int y = r * 8 - scy;
+        const uint8_t *mp = map + (r & 31) * 64;
+        for (int c = scx >> 3; c * 8 - scx < WS_W; c++) {
+            const uint8_t *ep = mp + ((c & 31) << 1);
+            uint16_t e = ep[0] | (ep[1] << 8);
+            int tile = e & 0x1FF, pal = (e >> 9) & 15;
+            if (w->color) tile |= ((e >> 13) & 1) << 9;
+            int vb = w->tvb[tile] <= bi;                                    /* version B (atlas B) para esta banda */
+            if (fg && (vb ? w->temptyB[tile] : w->tempty[tile]) && ((trmask >> pal) & 1)) continue;   /* tile FG vacio */
+            ws_quad_t *q = &tmp[n++];
+            q->x = (int16_t)(c * 8 - scx); q->y = (int16_t)y;
+            q->tile = (uint16_t)(tile | (vb ? 1024 : 0)); q->pal = (uint8_t)pal; q->flip = (uint8_t)((e >> 14) & 3);
+        }
+    }
+    return n;
+}
+
+static void bucket(ws_quad_t *dst, uint16_t first[17], const ws_quad_t *tmp, int n, int base) {
+    int cnt[16] = {0}, off[16], pos = base;
+    for (int i = 0; i < n; i++) cnt[tmp[i].pal]++;
+    for (int p = 0; p < 16; p++) { first[p] = (uint16_t)pos; off[p] = pos; pos += cnt[p]; }
+    first[16] = (uint16_t)pos;
+    for (int i = 0; i < n; i++) dst[off[tmp[i].pal]++] = tmp[i];
+}
+
+/* Abre una banda en la linea l: cabecera + copia del estado. Devuelve -1 si no caben mas bandas. */
+static int band_open(ws_t *w, int l) {
+    ws_scene_t *sc = &w->scene;
+    if (sc->nbands >= w->band_limit) return -1;
+    ws_band_t *b = &sc->band[sc->nbands];
+    struct bsnap *s = &w->bsnap[sc->nbands];
+    memset(b, 0, sizeof *b);
+    b->y0 = (uint8_t)l; b->y1 = WS_H;
+    b->layers = w->io[0x00] & 7;
+    b->lcd = w->io[0x14] & 1;
+    if (!b->lcd) { b->bgc = 0xFFFF; b->layers = 0; }
+    else {
+        uint8_t bg = w->io[0x01];
+        if (w->color) b->bgc = w->pcache[(bg >> 4) * 16 + (bg & 15)];
+        else { uint8_t pool = w->io[0x1C + ((bg & 7) >> 1)]; b->bgc = gray565(((bg & 1) ? pool >> 4 : pool) & 15); }
+    }
+    {
+        uint8_t d = w->io[0x00];
+        b->fgwin = (d & 0x20) ? ((d & 0x10) ? 2 : 1) : 0;
+        b->sprwin = (d & 8) ? 1 : 0;
+        for (int i = 0; i < 4; i++) { b->fgw[i] = w->io[0x08 + i]; b->sprw[i] = w->io[0x0C + i]; }
+    }
+    if (b->layers & 1) memcpy(s->bg, w->iram + (((w->io[0x07] & 0x0F) << 11) & 0xF800), 2048);
+    if (b->layers & 2) memcpy(s->fg, w->iram + ((((w->io[0x07] >> 4) & 0x0F) << 11) & 0xF800), 2048);
+    if (b->layers & 4) memcpy(s->oam, w->iram + ((w->io[0x04] & 0x3F) << 9), 512);
+    s->scx[0] = w->io[0x10]; s->scy[0] = w->io[0x11]; s->scx[1] = w->io[0x12]; s->scy[1] = w->io[0x13];
+    s->first = w->io[0x05] & 127; s->count = w->io[0x06] > 128 ? 128 : w->io[0x06];
+    sc->nbands++;
+    w->bopen = 1;
+    return 0;
+}
+
+/* Cierra la banda `bi` (con y1 ya fijado): genera sus quads y sprites solo para las lineas [y0, y1). */
+static void band_finalize(ws_t *w, int bi) {
+    ws_scene_t *sc = &w->scene;
+    ws_band_t *b = &sc->band[bi];
+    const struct bsnap *s = &w->bsnap[bi];
+    int y0 = b->y0, y1 = b->y1;
+    ws_quad_t tmp[640];
+    for (int fg = 0; fg < 2; fg++) {
+        if (!(b->layers & (1 << fg))) continue;
+        int n = gen_layer(w, fg ? s->fg : s->bg, s->scx[fg], s->scy[fg], fg, y0, y1, tmp, bi);
+        bucket(sc->quads, fg ? b->fg_first : b->bg_first, tmp, n, sc->nquads);
+        sc->nquads += n;
+    }
+    b->spr_first = (uint16_t)sc->nspr;
+    if (b->layers & 4) {
+        for (int i = s->count - 1; i >= 0; i--) {
+            const uint8_t *sp = s->oam + ((s->first + i) & 127) * 4;
+            int sy = sp[2], sx = sp[3];
+            if ((sy >= 144 && sy <= 248) || (sx >= 224 && sx <= 248)) continue;    /* fuera de pantalla */
+            int ty = sy >= 249 ? sy - 256 : sy;
+            if (ty + 8 <= y0 || ty >= y1) continue;                                /* fuera de la banda */
+            uint16_t attr = sp[0] | (sp[1] << 8);
+            ws_quad_t *q = &sc->spr[sc->nspr++];
+            q->x = (int16_t)(sx >= 249 ? sx - 256 : sx);
+            q->y = (int16_t)ty;
+            q->tile = (uint16_t)((attr & 0x1FF) | (w->tvb[attr & 0x1FF] <= bi ? 1024 : 0));
+            q->pal = (uint8_t)(8 + ((attr >> 9) & 7));
+            q->flip = (uint8_t)(((attr >> 14) & 3) | ((attr & 0x2000) ? 4 : 0) | ((attr & 0x1000) ? 8 : 0));
+        }
+    }
+    b->spr_count = (uint16_t)(sc->nspr - b->spr_first);
+}
+
+static const uint8_t sig_ports[20] = { 0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x13, 0x14, 0x60,
+                                        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F };   /* ventanas: cambian la banda */
+
+static int sig_changed(ws_t *w) {
+    int ch = 0;
+    for (int i = 0; i < 20; i++)
+        if (w->sig[i] != w->io[sig_ports[i]]) { w->sig[i] = w->io[sig_ports[i]]; ch = 1; }
+    return ch;
+}
+
+/* Mapas de BG/FG y OAM tocados desde la ultima comprobacion (solo las paginas que estan en uso). */
+static int map_dirty(ws_t *w) {
+    uint8_t d = w->io[0x00];
+    int dirty = 0, p, n;
+    for (int k = 0; k < 3; k++) {
+        if (k == 0 && (d & 1)) { p = ((w->io[0x07] & 0x0F) << 11) >> 8; n = 8; }
+        else if (k == 1 && (d & 2)) { p = (((w->io[0x07] >> 4) & 0x0F) << 11) >> 8; n = 8; }
+        else if (k == 2 && (d & 4)) { p = ((w->io[0x04] & 0x3F) << 9) >> 8; n = 2; }
+        else continue;
+        for (int i = 0; i < n; i++) { dirty |= w->dpage[p + i] & 2; w->dpage[p + i] &= ~2; }
+    }
+    return dirty;
+}
+
+static void scene_line(ws_t *w, int l) {
+    ws_scene_t *sc = &w->scene;
+    if (sc->sw_from < WS_H) { render_line(w, l); return; }
+    int fallback = 0, why = 1, mf = 0;
+    if (l == 0) {
+        tiles_sync(w);
+        refresh_pal(w);
+        scene_pal(w);
+        sig_changed(w);
+        map_dirty(w);
+        if (band_open(w, 0)) fallback = 1;
+    } else if ((mf = tiles_midframe(w)) < 0) {
+        fallback = 1; why = 2;                      /* tile reescrito dos veces en el frame, o cambio de modo de tiles */
+    } else if (refresh_pal(w)) {
+        fallback = 1; why = 3;                      /* la paleta de la PVR es global: no se puede cambiar a media imagen */
+    } else {
+        int ch = sig_changed(w);
+        ch |= map_dirty(w);
+        ch |= mf;                                   /* versiones B nuevas: las bandas siguientes las usan */
+        if (ch) {
+            sc->band[sc->nbands - 1].y1 = (uint8_t)l;
+            band_finalize(w, sc->nbands - 1);
+            w->bopen = 0;
+            if (band_open(w, l)) fallback = 1;
+        }
+    }
+    if (fallback) {
+        /* la banda en curso (si la hay y no estaba ya cerrada) acaba en l */
+        if (w->bopen) { sc->band[sc->nbands - 1].y1 = (uint8_t)l; band_finalize(w, sc->nbands - 1); w->bopen = 0; }
+        sc->sw_from = l; sc->sw_reason = why;
+        render_line(w, l);
+    }
+}
+
+/* Twiddle de PVR (mismo que KallistiOS: TWIDOUT) */
+static uint32_t twidtab(uint32_t x) {
+    uint32_t r = 0;
+    for (int i = 0; i < 10; i++) r |= (x & (1u << i)) << i;
+    return r;
+}
+static uint32_t twidout(uint32_t x, uint32_t y) { return twidtab(y) | (twidtab(x) << 1); }
+
+size_t ws_tile_pvr_offset(int tile) {
+    tile &= 1023;                                   /* el atlas B tiene la misma disposicion que el A */
+    return (size_t)twidout((uint32_t)(tile & 31) * 4, (uint32_t)(tile >> 5) * 4) * 2;
+}
+
+void ws_tile_encode_pvr4(const ws_t *w, int tile, uint8_t out[32]) {
+    const uint8_t *px = tile >= 1024 ? w->tcacheB + (tile - 1024) * 64 : w->tcache + tile * 64;
+    for (int wy = 0; wy < 4; wy++)
+        for (int wx = 0; wx < 4; wx++) {
+            int x = wx * 2, y = wy * 2, idx = (int)twidout(wx, wy);
+            uint16_t v = (uint16_t)(px[y * 8 + x] | (px[(y + 1) * 8 + x] << 4) |
+                                    (px[y * 8 + x + 1] << 8) | (px[(y + 1) * 8 + x + 1] << 12));
+            out[idx * 2] = v & 0xFF; out[idx * 2 + 1] = v >> 8;
+        }
+}
+
+const uint8_t *ws_tile_indices(const ws_t *w, int tile) { return tile >= 1024 ? w->tcacheB + (tile - 1024) * 64 : w->tcache + tile * 64; }
+
+void ws_set_skip_render(ws_t *w, int on) { w->skip_render = on; }
+
+void ws_set_scene_band_limit(ws_t *w, int n) { w->band_limit = n < 1 ? 1 : n > WS_SCENE_MAX_BANDS ? WS_SCENE_MAX_BANDS : n; }
+
+void ws_set_scene_mode(ws_t *w, int on) { w->scene_on = on; w->tinit = 0; w->scene.all_dirty = 1; }
+const ws_scene_t *ws_scene(const ws_t *w) { return &w->scene; }
+
+/* ---------------------------------------------------------------- sistema */
+
+ws_t *ws_create(void) {
+    ws_t *w = memalign(32, (sizeof(ws_t) + 31) & ~31u);
+    if (!w) return NULL;
+    memset(w, 0, sizeof *w);
+    w->a_rate = 44100;
+    w->band_limit = 32;
+    build_tables();
+    return w;
+}
+
+void ws_destroy(ws_t *w) {
+    if (!w) return;
+    free(w->rom);
+    free(w);
+}
+
+int ws_load_rom(ws_t *w, const uint8_t *rom, size_t size) {
+    if (size < 0x10000) return -1;
+    uint32_t p = 0x10000;
+    while (p < size) p <<= 1;
+    free(w->rom);
+    w->rom = malloc(p);
+    if (!w->rom) return -1;
+    memset(w->rom, 0xFF, p - size);
+    memcpy(w->rom + (p - size), rom, size);
+    w->rom_banks = p >> 16;
+    const uint8_t *foot = w->rom + p - 16;
+    w->color = foot[7] & 1;
+    w->vertical = foot[12] & 1;
+    w->save_type = foot[11];
+    w->ieep_bytes = w->color ? 2048 : 128;
+    w->ceep_bytes = 0; w->sram_size = 0;
+    switch (w->save_type) {
+    case 0x10: w->ceep_bytes = 128; break;          /* EEPROM 1 Kbit */
+    case 0x50: w->ceep_bytes = 1024; break;         /* EEPROM 8 Kbit */
+    case 0x20: w->ceep_bytes = 2048; break;         /* EEPROM 16 Kbit */
+    case 0x01: w->sram_size = 8u << 10; break;      /* SRAM 64 Kbit */
+    case 0x02: w->sram_size = 32u << 10; break;
+    case 0x03: w->sram_size = 128u << 10; break;
+    case 0x04: w->sram_size = 256u << 10; break;
+    case 0x05: w->sram_size = 512u << 10; break;
+    default: break;
+    }
+    memset(w->ceep, 0xFF, sizeof w->ceep);
+    memset(w->ieep, 0xFF, sizeof w->ieep);
+    ws_reset(w);
+    return 0;
+}
+
+void ws_reset(ws_t *w) {
+    memset(w->iram, 0, sizeof w->iram);
+    memset(w->io, 0, sizeof w->io);
+    memset(w->sr, 0, sizeof w->sr);
+    memset(w->r, 0, sizeof w->r);
+    w->sr[CS] = 0xFFFF; w->ip = 0;
+    w->cf = w->pf = w->af = w->zf = w->sf = w->of = w->df = w->iff = w->tf = 0;
+    w->halted = 0; w->cyc = 0; w->line = 0; w->irq_status = 0;
+    w->io[0xC0] = w->io[0xC1] = w->io[0xC2] = w->io[0xC3] = 0xFF;
+    w->io[0xA0] = w->color ? 0x87 : 0x85;
+    w->io[0x14] = 1;     /* la BIOS deja el LCD encendido */
+    w->io[0x1C] = 0x10; /* shades por defecto: 0..7 a blanco->negro */
+    w->io[0x1D] = 0x32; w->io[0x1E] = 0x54; w->io[0x1F] = 0x76;
+    memset(w->dummy, 0xFF, sizeof w->dummy);
+    w->ie_prot = 0; w->ce_wen = 0; w->ie_rd = 0; w->ce_rd = 0;
+    w->pvalid = 0;
+    remap(w);
+}
+
+void ws_set_input(ws_t *w, uint16_t b) { w->keys = b; }
+
+static void hb_tick(ws_t *w) {
+    uint8_t c = w->io[0xA2];
+    if ((c & 1) && w->hb_cnt) {
+        if (--w->hb_cnt == 0) {
+            raise_irq(w, 7);
+            if (c & 2) w->hb_cnt = w->io[0xA4] | (w->io[0xA5] << 8);
+            else w->io[0xA2] &= ~1;
+        }
+    }
+}
+
+static void vb_tick(ws_t *w) {
+    uint8_t c = w->io[0xA2];
+    if ((c & 4) && w->vb_cnt) {
+        if (--w->vb_cnt == 0) {
+            raise_irq(w, 5);
+            if (c & 8) w->vb_cnt = w->io[0xA6] | (w->io[0xA7] << 8);
+            else w->io[0xA2] &= ~4;
+        }
+    }
+}
+
+
+/* ---------------------------------------------------------------- audio
+ * 4 canales de wavetable (32 muestras de 4 bits en IRAM), canal 2 con modo voz, canal 3 con sweep,
+ * canal 4 con ruido LFSR. Se sintetiza por línea de barrido con el estado de los registros en ese
+ * momento. NOTA: la tabla de taps del ruido y el sweep no están verificados contra hardware. */
+static const uint8_t noise_taps[8] = { 14, 10, 13, 4, 8, 6, 9, 11 };
+
+static inline int ch_period(ws_t *w, int c) {
+    int f = (w->io[0x80 + c * 2] | (w->io[0x81 + c * 2] << 8)) & 0x7FF;
+    return 2048 - f;
+}
+
+static void snd_sample(ws_t *w, int adv) {
+    uint8_t ctl = w->io[0x90];
+    int l = 0, r = 0;
+    for (int c = 0; c < 4; c++) {
+        if (!(ctl & (1 << c))) continue;
+        int per = ch_period(w, c);
+        int cnt = w->sctr[c] - adv;
+        while (cnt <= 0) {
+            cnt += per;
+            w->spos[c] = (w->spos[c] + 1) & 31;
+            if (c == 3 && (ctl & 0x80) && (w->io[0x8E] & 0x10)) {
+                int fb = ~(((w->lfsr >> 7) ^ (w->lfsr >> noise_taps[w->io[0x8E] & 7])) & 1) & 1;
+                w->lfsr = ((w->lfsr << 1) | fb) & 0x7FFF;
+            }
+        }
+        w->sctr[c] = cnt;
+        int s;
+        if (c == 1 && (ctl & 0x20)) {                 /* voz */
+            s = w->io[0x89] >> 4;
+            l += s * 15; r += s * 15;                 /* volumen fijo, sin nibbles */
+            continue;
+        }
+        if (c == 3 && (ctl & 0x80)) s = (w->lfsr & 1) ? 15 : 0;
+        else {
+            const uint8_t *tb = w->iram + (((w->io[0x8F] & 0x3F) << 6) + c * 16);
+            uint8_t b = tb[w->spos[c] >> 1];
+            s = (w->spos[c] & 1) ? b >> 4 : b & 15;
+        }
+        uint8_t v = w->io[0x88 + c];
+        l += s * (v >> 4); r += s * (v & 15);
+    }
+    /* bloqueador de continua: y = x - x1 + 0.995 y1 (punto fijo) */
+    int xl = l * 32, xr = r * 32;
+    int yl = xl - w->dcp_l + (w->dc_l - (w->dc_l >> 7)); w->dcp_l = xl; w->dc_l = yl;
+    int yr = xr - w->dcp_r + (w->dc_r - (w->dc_r >> 7)); w->dcp_r = xr; w->dc_r = yr;
+    if (yl > 32767) yl = 32767;
+    if (yl < -32768) yl = -32768;
+    if (yr > 32767) yr = 32767;
+    if (yr < -32768) yr = -32768;
+    uint32_t i = (w->a_w & (WS_AUDIO_RING - 1)) * 2;
+    w->abuf[i] = (int16_t)yl; w->abuf[i + 1] = (int16_t)yr;
+    w->a_w++;
+    if (w->a_w - w->a_r > WS_AUDIO_RING) w->a_r = w->a_w - WS_AUDIO_RING;   /* desborde: descarta lo viejo */
+}
+
+static void snd_line(ws_t *w) {
+    sdma_line(w);
+    /* sweep del canal 3: cada 8192 ciclos (375 Hz) */
+    if ((w->io[0x90] & 0x40) && (w->io[0x90] & 4)) {
+        w->sw_div += LINE_CYCLES;
+        while (w->sw_div >= 8192) {
+            w->sw_div -= 8192;
+            if (--w->sw_cnt <= 0) {
+                w->sw_cnt = (w->io[0x8D] & 0x1F) + 1;
+                int f = (w->io[0x84] | (w->io[0x85] << 8)) & 0x7FF;
+                f = (f + (int8_t)w->io[0x8C]) & 0x7FF;
+                w->io[0x84] = f & 0xFF; w->io[0x85] = f >> 8;
+            }
+        }
+    }
+    w->a_acc += LINE_CYCLES * (uint32_t)w->a_rate;
+    while (w->a_acc >= 3072000u) {
+        w->a_acc -= 3072000u;
+        w->a_cyc_rem += 3072000u;
+        int adv = (int)(w->a_cyc_rem / (uint32_t)w->a_rate);
+        w->a_cyc_rem %= (uint32_t)w->a_rate;
+        snd_sample(w, adv);
+    }
+}
+
+void ws_audio_set_rate(ws_t *w, int hz) { w->a_rate = hz > 8000 ? hz : 8000; }
+
+int ws_audio_read(ws_t *w, int16_t *out, int max_frames) {
+    int n = 0;
+    while (n < max_frames && w->a_r != w->a_w) {
+        uint32_t i = (w->a_r & (WS_AUDIO_RING - 1)) * 2;
+        out[n * 2] = w->abuf[i]; out[n * 2 + 1] = w->abuf[i + 1];
+        w->a_r++; n++;
+    }
+    return n;
+}
+
+static void run_line(ws_t *w, int l) {
+    w->line = l;
+    if (l == 144) { raise_irq(w, 6); vb_tick(w); }
+    if (l == w->io[0x03]) raise_irq(w, 4);
+    w->cyc += LINE_CYCLES;
+    while (w->cyc > 0) {
+        uint8_t pend = w->irq_status & w->io[0xB2];
+        if (pend && w->iff) {
+            int bit = 7;
+            while (!(pend & (1 << bit))) bit--;
+            w->halted = 0;
+            int_call(w, (w->io[0xB0] & 0xF8) + bit);
+            w->cyc -= 20;
+        }
+        if (w->halted) { w->cyc = 0; break; }
+        cpu_step(w);
+    }
+    if (l < WS_H && !w->skip_render) { if (w->scene_on) scene_line(w, l); else render_line(w, l); }
+    snd_line(w);
+    hb_tick(w);
+}
+
+void ws_run_visible(ws_t *w) {
+    if (w->scene_on && !w->skip_render) {
+        ws_scene_t *sc = &w->scene;
+        sc->nbands = 0; sc->nquads = 0; sc->nspr = 0; sc->sw_from = WS_H; sc->sw_reason = 0; sc->ndirty = 0; sc->all_dirty = 0;
+        sc->ndirtyB = 0; memset(w->tvb, 0xFF, sizeof w->tvb);
+        if (!w->tinit) sc->all_dirty = 1;
+        w->bopen = 0;
+    }
+    for (int l = 0; l < WS_H; l++) run_line(w, l);
+    if (w->scene_on && !w->skip_render && w->bopen) { band_finalize(w, w->scene.nbands - 1); w->bopen = 0; }   /* y1 = 144 */
+}
+
+void ws_run_vblank(ws_t *w) { for (int l = WS_H; l < TOTAL_LINES; l++) run_line(w, l); }
+
+void ws_run_frame(ws_t *w) { ws_run_visible(w); ws_run_vblank(w); }
+
+/* ---------------------------------------------------------------- accesores */
+
+const uint16_t *ws_video(const ws_t *w) { return w->fb; }
+int ws_is_color(const ws_t *w) { return w->color; }
+int ws_is_vertical(const ws_t *w) { return w->vertical; }
+uint8_t *ws_sram(ws_t *w) { return w->sram; }
+size_t ws_sram_size(const ws_t *w) { (void)w; return sizeof w->sram; }
+void ws_poke(ws_t *w, uint32_t a, uint8_t v) { wr8(w, a, v); }
+uint8_t ws_peek(ws_t *w, uint32_t a) { return rd8(w, a); }
+uint16_t ws_reg(const ws_t *w, int i) { return w->r[i]; }
+
+/* ---------------------------------------------------------------- API de test */
+
+uint16_t ws_flags(const ws_t *w) { return 0xF002 | w->cf | (w->pf << 2) | (w->af << 4) | (w->zf << 6) | (w->sf << 7) | (w->tf << 8) | (w->iff << 9) | (w->df << 10) | (w->of << 11); }
+
+/* Ejecuta UNA instruccion (con sus prefijos) colocada en 0000:0100 con los registros dados. */
+void ws_test_run(ws_t *w, const uint8_t *code, int n, uint16_t regs[8], uint16_t *flags) {
+    for (int i = 0; i < n; i++) w->iram[0x100 + i] = code[i];
+    for (int i = 0; i < 8; i++) w->r[i] = regs[i];
+    for (int i = 0; i < 4; i++) w->sr[i] = 0;
+    w->ip = 0x100; w->halted = 0; w->cyc = 0;
+    setf(w, *flags);
+    cpu_step(w);
+    for (int i = 0; i < 8; i++) regs[i] = w->r[i];
+    *flags = getf(w);
+}
+
+uint64_t ws_icount(const ws_t *w) { return w->icount; }
+
+/* Datos de guardado del cartucho (SRAM o EEPROM segun la cabecera) y EEPROM interna, para cargar/guardar en disco. */
+uint8_t *ws_save_data(ws_t *w, size_t *size) {
+    if (w->ceep_bytes) { *size = (size_t)w->ceep_bytes; return w->ceep; }
+    if (w->sram_size) { *size = w->sram_size; return w->sram; }
+    *size = 0; return NULL;
+}
+uint8_t *ws_ieeprom(ws_t *w, size_t *size) { *size = (size_t)w->ieep_bytes; return w->ieep; }
