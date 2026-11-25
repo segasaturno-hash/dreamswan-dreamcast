@@ -11,6 +11,11 @@
 #include "gpu.h"
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
+#ifdef WSDC_ROMDISK
+extern uint8 romdisk[];
+KOS_INIT_ROMDISK(romdisk);
+#define ROM_PATH "/rd/game.ws"
+#endif
 
 #ifndef ROM_PATH
 #define ROM_PATH "/cd/game.ws"
@@ -56,6 +61,8 @@ static int x_pressed_edge(void) {
 #define AUDIO_FRAMES (AUDIO_BUF / 4)
 
 static ws_t *g_ws;
+static int g_under;
+uint64_t ws_prof_ns(void) { return timer_ns_gettime64(); }
 static snd_stream_hnd_t g_snd = SND_STREAM_INVALID;
 static int16_t g_abuf[AUDIO_FRAMES * 2] __attribute__((aligned(32)));
 
@@ -64,6 +71,7 @@ static void *audio_cb(snd_stream_hnd_t hnd, int req_bytes, int *got_bytes) {
     int frames = req_bytes / 4;
     if (frames > AUDIO_FRAMES) frames = AUDIO_FRAMES;
     int got = ws_audio_read(g_ws, g_abuf, frames);
+    if (got < frames) g_under += frames - got;
     if (got < frames) memset(g_abuf + got * 2, 0, (size_t)(frames - got) * 4);
     *got_bytes = frames * 4;
     return g_abuf;
@@ -127,16 +135,33 @@ int main(int argc, char **argv) {
 
         if (vertical && x_pressed_edge()) gpu_set_rotation(gpu_rotation() == GPU_ROT_CW ? GPU_ROT_CCW : GPU_ROT_CW);
         ws_set_input(ws, read_input(vertical));
+        uint64_t t0 = timer_us_gettime64();
         for (int i = 0; i < due - 1; i++) {            /* frames intermedios: se emulan sin render */
             ws_set_skip_render(ws, 1);
             ws_run_frame(ws);
         }
         ws_set_skip_render(ws, 0);
         ws_run_visible(ws);
+        uint64_t t1 = timer_us_gettime64();
         gpu_upload(ws);
+        uint64_t t2 = timer_us_gettime64();
         gpu_draw(ws);
+        uint64_t t3 = timer_us_gettime64();
         ws_run_vblank(ws);
+        uint64_t t4 = timer_us_gettime64();
         audio_poll();
+        static uint64_t s_emu, s_up, s_draw, s_last; static int s_ef, s_rf;
+        s_emu += (t1 - t0) + (t4 - t3); s_up += t2 - t1; s_draw += t3 - t2; s_ef += due; s_rf++;
+        if (t4 - s_last >= 1000000) {
+            printf("[st] emu %d f %llu us/f | vid %d upload %llu draw %llu us | under %d\n", s_ef,
+                   (unsigned long long)(s_emu / (s_ef ? s_ef : 1)), s_rf, (unsigned long long)(s_up / s_rf),
+                   (unsigned long long)(s_draw / s_rf), g_under);
+            extern uint64_t ws_prof_acc[4];
+            printf("[pr] cpu %llu scene %llu snd %llu us/f\n", (unsigned long long)(ws_prof_acc[0] / 1000 / s_ef),
+                   (unsigned long long)(ws_prof_acc[1] / 1000 / s_ef), (unsigned long long)(ws_prof_acc[2] / 1000 / s_ef));
+            memset(ws_prof_acc, 0, sizeof ws_prof_acc);
+            s_emu = s_up = s_draw = 0; s_ef = s_rf = 0; s_last = t4; g_under = 0;
+        }
     }
 
     audio_shutdown();

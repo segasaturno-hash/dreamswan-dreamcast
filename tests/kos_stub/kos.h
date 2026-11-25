@@ -10,6 +10,7 @@ typedef void *pvr_ptr_t;
 typedef int pvr_list_t;
 #define PVR_LIST_OP_POLY 0
 #define PVR_LIST_PT_POLY 4
+#define PVR_LIST_TR_POLY 2
 #define PVR_BINSIZE_0  0
 #define PVR_BINSIZE_16 16
 #define PVR_PAL_ARGB4444 1

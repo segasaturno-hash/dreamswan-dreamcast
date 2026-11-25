@@ -1,0 +1,5 @@
+*.o
+*.elf
+tests/vectors.txt
+romdisk.img
+romdisk_dir/

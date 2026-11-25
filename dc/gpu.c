@@ -2,7 +2,10 @@
  *  - Atlas de tiles: textura 256x256 paletizada 4bpp twiddled (32x32 tiles), en VRAM. Solo se re-suben los tiles que cambian.
  *  - Paleta de la PVR en ARGB4444 (exacta para los 12 bits de WS): bancos 0..15 opacos (BG), 16..31 con color 0 transparente.
  *  - BG en la lista OP; FG y sprites en la lista PT (punch-through, orden de envio con depth ALWAYS y sin escritura de Z).
- *  - Las lineas que el nucleo no pudo describir (sw_from..143) llegan como una textura RGB565 sin twiddle. */
+ *  - Las lineas que el nucleo no pudo describir (sw_from..143) llegan como una textura RGB565 sin twiddle.
+ *  - Lista TR para lo que va por encima (texto, menus): ver gpu_emit_* y dc/osd.c.
+ *  - En la Dreamcast los vertices se escriben directamente en las store queues (Direct Rendering de KOS); con el KOS
+ *    simulado de las pruebas (tests/kos_stub) se usa pvr_prim, que registra lo enviado. */
 #include <kos.h>
 #include <string.h>
 #include <stdint.h>
@@ -11,6 +14,10 @@
 #include "proj.h"
 
 #define VBUF_SIZE (1024 * 1024)
+
+#ifndef PVR_PT_ALPHA_REF
+#define PVR_PT_ALPHA_REF 0x011c                     /* referencia alpha del punch-through (KOS 2.2 no lo nombra) */
+#endif
 
 static pvr_ptr_t atlas_vram[2], strip_vram;                 /* atlas A (estado al inicio del frame) y B (tiles reescritos a mitad de frame) */
 static uint8_t atlas_shadow[2][32768] __attribute__((aligned(32)));
@@ -21,10 +28,45 @@ static pvr_poly_hdr_t hdr_flat, hdr_strip, hdr_bg[2][16], hdr_pt[2][16];
 /* Cabecera activa: se vuelve a enviar solo cuando cambia (lista, atlas o banco de paleta). g_cur = -1 tras una cabecera ajena. */
 static int g_pt, g_pal, g_cur = -1;
 
-/* Orientacion: GPU_ROT_NONE / CW / CCW (ver proj.h). Toda la geometria sale de vtx(), que proyecta con ws_project. */
-static int g_rot = GPU_ROT_NONE;
-void gpu_set_rotation(int rot) { g_rot = rot; }
+/* Orientacion y tamano: toda la geometria del juego sale de vtx(), que proyecta con g_view. */
+static int g_rot = GPU_ROT_NONE, g_viewmode = VIEW_FIT;
+static proj_t g_view;
+void gpu_set_rotation(int rot) { g_rot = rot; proj_make(&g_view, g_rot, g_viewmode); }
 int gpu_rotation(void) { return g_rot; }
+void gpu_set_view(int view) { g_viewmode = view; proj_make(&g_view, g_rot, g_viewmode); }
+int gpu_view(void) { return g_viewmode; }
+
+/* ---- envio de primitivas ---- */
+#ifdef KOS_STUB_H
+static inline void dr_begin(void) {}
+void gpu_emit_hdr(const pvr_poly_hdr_t *h) { pvr_prim((void *)h, sizeof *h); }
+static inline void emit_vtx(uint32_t flags, uint32_t argb, float x, float y, float u, float v) {
+    pvr_vertex_t p;
+    p.flags = flags; p.argb = argb; p.oargb = 0; p.z = 1.0f; p.u = u; p.v = v; p.x = x; p.y = y;
+    pvr_prim(&p, sizeof p);
+}
+#else
+static pvr_dr_state_t g_dr;
+static inline void dr_begin(void) { pvr_dr_init(&g_dr); }
+void gpu_emit_hdr(const pvr_poly_hdr_t *h) {
+    uint32_t *d = (uint32_t *)pvr_dr_target(g_dr);
+    const uint32_t *s = (const uint32_t *)h;
+    d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3]; d[4] = s[4]; d[5] = s[5]; d[6] = s[6]; d[7] = s[7];
+    pvr_dr_commit(d);
+}
+static inline void emit_vtx(uint32_t flags, uint32_t argb, float x, float y, float u, float v) {
+    pvr_vertex_t *p = pvr_dr_target(g_dr);
+    p->flags = flags; p->x = x; p->y = y; p->z = 1.0f; p->u = u; p->v = v; p->argb = argb; p->oargb = 0;
+    pvr_dr_commit(p);
+}
+#endif
+
+void gpu_emit_quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, uint32_t argb) {
+    emit_vtx(PVR_CMD_VERTEX, argb, x0, y1, u0, v1);
+    emit_vtx(PVR_CMD_VERTEX, argb, x0, y0, u0, v0);
+    emit_vtx(PVR_CMD_VERTEX, argb, x1, y1, u1, v1);
+    emit_vtx(PVR_CMD_VERTEX_EOL, argb, x1, y0, u1, v0);
+}
 
 static void set_state(pvr_poly_cxt_t *c) {
     c->depth.comparison = PVR_DEPTHCMP_ALWAYS;     /* painter's algorithm en orden de envio */
@@ -34,7 +76,8 @@ static void set_state(pvr_poly_cxt_t *c) {
 
 void gpu_init(void) {
     pvr_init_params_t p = {
-        .opb_sizes = { PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_0, PVR_BINSIZE_0, PVR_BINSIZE_16 },
+        /* OP, OP_MOD, TR, TR_MOD, PT */
+        .opb_sizes = { PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16, PVR_BINSIZE_0, PVR_BINSIZE_16 },
         .vertex_buf_size = VBUF_SIZE,
         .dma_enabled = 0,
         .fsaa_enabled = 0,
@@ -44,6 +87,7 @@ void gpu_init(void) {
     pvr_init(&p);
     PVR_SET(PVR_PT_ALPHA_REF, 0x80);               /* alpha de la paleta: 0x00 (transparente) / 0xFF (opaco) */
     pvr_set_pal_format(PVR_PAL_ARGB4444);
+    proj_make(&g_view, g_rot, g_viewmode);
 
     atlas_vram[0] = pvr_mem_malloc(32768);
     atlas_vram[1] = pvr_mem_malloc(32768);
@@ -78,6 +122,9 @@ void gpu_shutdown(void) {
     pvr_shutdown();
 }
 
+/* Tras cargar otra ROM: la paleta y el atlas se vuelven a subir enteros (el nucleo marca all_dirty). */
+void gpu_reset(void) { pal_valid = 0; }
+
 void gpu_upload(const ws_t *w) {
     const ws_scene_t *sc = ws_scene(w);
     pvr_wait_render_done();                         /* no tocar texturas/paleta mientras la PVR dibuja el frame anterior */
@@ -110,10 +157,9 @@ void gpu_upload(const ws_t *w) {
 }
 
 static inline void vtx(uint32_t flags, uint32_t argb, float wx, float wy, float u, float v) {
-    pvr_vertex_t p;
-    p.flags = flags; p.argb = argb; p.oargb = 0; p.z = 1.0f; p.u = u; p.v = v;
-    ws_project(g_rot, wx, wy, &p.x, &p.y);
-    pvr_prim(&p, sizeof p);
+    float x, y;
+    proj_apply(&g_view, wx, wy, &x, &y);
+    emit_vtx(flags, argb, x, y, u, v);
 }
 
 /* Rectangulo [x0,x1) x [y0,y1) en coordenadas WonderSwan, con textura u0..u1, v0..v1. */
@@ -142,7 +188,7 @@ static inline void tile_quad_r(const ws_quad_t *q, const clip_rect_t *c) {
     int ab = q->tile >> 10, tl = q->tile & 1023;
     int ax = (tl & 31) * 8, ay = (tl >> 5) * 8;
     int key = (g_pt << 8) | (ab << 4) | g_pal;
-    if (key != g_cur) { pvr_prim(g_pt ? (void *)&hdr_pt[ab][g_pal] : (void *)&hdr_bg[ab][g_pal], sizeof hdr_pt[0][0]); g_cur = key; }
+    if (key != g_cur) { gpu_emit_hdr(g_pt ? &hdr_pt[ab][g_pal] : &hdr_bg[ab][g_pal]); g_cur = key; }
     const float k = 1.0f / 256.0f;
     quad(cx0, cy0, cx1, cy1, (ax + tu0) * k, (ay + tv0) * k, (ax + tu1) * k, (ay + tv1) * k);
 }
@@ -177,17 +223,19 @@ static uint32_t rgb565_to_argb(uint16_t c) {
     return 0xFF000000u | ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
 }
 
-void gpu_draw(const ws_t *w) {
-    const ws_scene_t *sc = ws_scene(w);
-
+void gpu_frame_begin(void) {
     pvr_wait_ready();
     pvr_scene_begin();
+}
+
+void gpu_frame_game(const ws_t *w) {
+    const ws_scene_t *sc = ws_scene(w);
 
     /* --- lista OP: fondo plano, BG por paleta y franja de respaldo --- */
-    pvr_list_begin(PVR_LIST_OP_POLY); g_cur = -1;
+    pvr_list_begin(PVR_LIST_OP_POLY); dr_begin(); g_cur = -1;
     for (int bi = 0; bi < sc->nbands; bi++) {
         const ws_band_t *b = &sc->band[bi];
-        pvr_prim(&hdr_flat, sizeof hdr_flat); g_cur = -1;
+        gpu_emit_hdr(&hdr_flat); g_cur = -1;
         flat_quad(0, b->y0, WS_W, b->y1, rgb565_to_argb(b->bgc));
         if (b->layers & 1)
             for (int p = 0; p < 16; p++) {
@@ -198,13 +246,13 @@ void gpu_draw(const ws_t *w) {
             }
     }
     if (sc->sw_from < WS_H) {
-        pvr_prim(&hdr_strip, sizeof hdr_strip); g_cur = -1;
+        gpu_emit_hdr(&hdr_strip); g_cur = -1;
         quad(0, sc->sw_from, WS_W, WS_H, 0.0f, sc->sw_from / 256.0f, WS_W / 256.0f, WS_H / 256.0f);
     }
     pvr_list_finish();
 
     /* --- lista PT: sprites detras del FG, FG, sprites delante --- */
-    pvr_list_begin(PVR_LIST_PT_POLY); g_cur = -1;
+    pvr_list_begin(PVR_LIST_PT_POLY); dr_begin(); g_cur = -1;
     for (int bi = 0; bi < sc->nbands; bi++) {
         const ws_band_t *b = &sc->band[bi];
         if (b->layers & 4) draw_sprites(sc, b, 0);
@@ -221,6 +269,14 @@ void gpu_draw(const ws_t *w) {
         if (b->layers & 4) draw_sprites(sc, b, 1);
     }
     pvr_list_finish();
+}
 
-    pvr_scene_finish();
+void gpu_frame_tr(void) { pvr_list_begin(PVR_LIST_TR_POLY); dr_begin(); }
+
+void gpu_frame_end(void) { pvr_scene_finish(); }
+
+void gpu_draw(const ws_t *w) {
+    gpu_frame_begin();
+    gpu_frame_game(w);
+    gpu_frame_end();
 }

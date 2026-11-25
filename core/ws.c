@@ -27,6 +27,19 @@ struct ws {
     uint8_t mod, reg, rm;
     uint16_t ea;
     uint8_t easeg;
+    /* Campos calientes justo detras de la CPU: en SH4 los desplazamientos pequenos se direccionan sin
+     * cargar constantes (el struct pesa ~1,5 MB y lo que va detras de los arrays grandes cuesta mas). */
+    uint8_t *segp[16];
+    uint32_t side;                /* contador de efectos (escrituras, IN/OUT, interrupciones): deteccion de bucles de espera */
+    uint8_t irq_status;
+    uint16_t keys;
+    int line;
+    /* Bucle de espera: instantanea en el ultimo salto hacia atras */
+    uint16_t il_ip, il_cs;
+    uint32_t il_side;
+    int il_cyc, il_line;
+    uint16_t il_r[8], il_sr[4], il_f;
+    uint8_t io[256];
 
     uint64_t icount;              /* solo con -DWS_PROFILE */
 
@@ -48,15 +61,10 @@ struct ws {
     /* SDMA (DMA de sonido): copias de trabajo para poder repetir */
     uint32_t sd_src, sd_len;
     int sd_acc;
-    uint8_t *segp[16];
-    uint8_t io[256];
     int color;
     int vertical;
 
     /* Sistema */
-    uint16_t keys;
-    int line;
-    uint8_t irq_status;
     uint16_t hb_cnt, vb_cnt;
 
     /* Audio */
@@ -101,24 +109,30 @@ struct ws {
 
 static uint16_t col12[4096];
 static uint32_t exp8[256];
+static uint8_t par8[256];         /* 1 = paridad par (PF) */
+static uint8_t opclass[256];      /* bit0 = prefijo, bit1 = grupo ALU 0x00-0x3F */
 static int col12_ready;
+
+/* Camino caliente de la CPU: inlineado forzado (en SH4 cada llamada guarda/restaura registros). */
+#define AI static inline __attribute__((always_inline))
 
 /* ---------------------------------------------------------------- bus */
 
-static inline uint8_t rd8(ws_t *w, uint32_t a) { return w->segp[(a >> 16) & 15][a & 0xFFFF]; }
-static inline void wr8(ws_t *w, uint32_t a, uint8_t v) {
+AI uint8_t rd8(ws_t *w, uint32_t a) { return w->segp[(a >> 16) & 15][a & 0xFFFF]; }
+AI void wr8(ws_t *w, uint32_t a, uint8_t v) {
     uint32_t s = (a >> 16) & 15;
+    w->side++;
     if (s < 2) {
         w->segp[s][a & 0xFFFF] = v;
         w->dpage[(a >> 8) & 255] |= (uint8_t)(!s * 3);   /* bit0: tiles, bit1: mapas/OAM */
     }
 }
-static inline uint32_t phys(ws_t *w, int seg, uint16_t off) { return ((uint32_t)w->sr[seg] << 4) + off; }
-static inline uint16_t rd16p(ws_t *w, uint32_t a) { return rd8(w, a) | (rd8(w, a + 1) << 8); }
-static inline uint16_t rd16s(ws_t *w, int seg, uint16_t off) {
+AI uint32_t phys(ws_t *w, int seg, uint16_t off) { return ((uint32_t)w->sr[seg] << 4) + off; }
+AI uint16_t rd16p(ws_t *w, uint32_t a) { return rd8(w, a) | (rd8(w, a + 1) << 8); }
+AI uint16_t rd16s(ws_t *w, int seg, uint16_t off) {
     return rd8(w, phys(w, seg, off)) | (rd8(w, phys(w, seg, (uint16_t)(off + 1))) << 8);
 }
-static inline void wr16s(ws_t *w, int seg, uint16_t off, uint16_t v) {
+AI void wr16s(ws_t *w, int seg, uint16_t off, uint16_t v) {
     wr8(w, phys(w, seg, off), v & 0xFF);
     wr8(w, phys(w, seg, (uint16_t)(off + 1)), v >> 8);
 }
@@ -240,6 +254,7 @@ static void sdma_line(ws_t *w) {
 }
 
 static uint8_t in8(ws_t *w, uint8_t p) {
+    w->side++;                    /* los puertos cambian solos (linea, timers): un bucle que los lee no es de espera pura */
     switch (p) {
     case 0x02: return (uint8_t)w->line;
     case 0xB4: return w->irq_status;
@@ -268,6 +283,7 @@ void ws_out(ws_t *w, uint8_t p, uint8_t v) {
 #ifdef WS_TRACE
     fprintf(stderr, "OUT %02X <- %02X  (%04X:%04X)\n", p, v, w->sr[CS], w->ip);
 #endif
+    w->side++;
     switch (p) {
     case 0x60:
         w->io[p] = w->color ? v : (v & 0x0F);
@@ -303,7 +319,7 @@ void ws_out(ws_t *w, uint8_t p, uint8_t v) {
 
 /* ---------------------------------------------------------------- CPU */
 
-static inline uint8_t *r8p(ws_t *w, int n) { return (uint8_t *)&w->r[n & 3] + (n >> 2); }
+AI uint8_t *r8p(ws_t *w, int n) { return (uint8_t *)&w->r[n & 3] + (n >> 2); }
 
 static uint16_t getf(ws_t *w) {
     return 0xF002 | w->cf | (w->pf << 2) | (w->af << 4) | (w->zf << 6) | (w->sf << 7) |
@@ -315,26 +331,43 @@ static void setf(ws_t *w, uint16_t f) {
     w->df = (f >> 10) & 1; w->of = (f >> 11) & 1;
 }
 
-static inline uint8_t fetch8(ws_t *w) { return rd8(w, phys(w, CS, w->ip++)); }
-static inline uint16_t fetch16(ws_t *w) { uint16_t l = fetch8(w); return l | (fetch8(w) << 8); }
+AI uint8_t fetch8(ws_t *w) { return rd8(w, phys(w, CS, w->ip++)); }
+AI uint16_t fetch16(ws_t *w) { uint16_t l = fetch8(w); return l | (fetch8(w) << 8); }
 
-static void push(ws_t *w, uint16_t v) { w->r[SP] -= 2; wr16s(w, SS, w->r[SP], v); }
-static uint16_t pop(ws_t *w) { uint16_t v = rd16s(w, SS, w->r[SP]); w->r[SP] += 2; return v; }
+AI void push(ws_t *w, uint16_t v) { w->r[SP] -= 2; wr16s(w, SS, w->r[SP], v); }
+AI uint16_t pop(ws_t *w) { uint16_t v = rd16s(w, SS, w->r[SP]); w->r[SP] += 2; return v; }
+
+/* Bucle de espera (exacto): en cada salto hacia atras se guarda el estado. Si se vuelve al mismo destino en la
+ * misma linea, sin ningun efecto entremedias (escritura, IN/OUT, interrupcion) y con registros y flags identicos,
+ * el estado es periodico con periodo P ciclos: se descuentan de golpe todas las vueltas enteras que caben en lo que
+ * queda de linea. La ejecucion resultante es la misma que sin el atajo (mismas IRQ, mismo punto de la vuelta). */
+static void idle_check(ws_t *w) {
+    uint16_t f = getf(w);
+    if (w->ip == w->il_ip && w->sr[CS] == w->il_cs && w->side == w->il_side && w->line == w->il_line &&
+        f == w->il_f && !memcmp(w->r, w->il_r, sizeof w->r) && !memcmp(w->sr, w->il_sr, sizeof w->sr)) {
+        int p = w->il_cyc - w->cyc;
+        if (p > 0 && w->cyc > p) w->cyc -= ((w->cyc - 1) / p) * p;
+    }
+    w->il_ip = w->ip; w->il_cs = w->sr[CS]; w->il_side = w->side; w->il_line = w->line; w->il_f = f;
+    memcpy(w->il_r, w->r, sizeof w->r); memcpy(w->il_sr, w->sr, sizeof w->sr);
+    w->il_cyc = w->cyc;
+}
 
 static void int_call(ws_t *w, int vec) {
+    w->side++;
     push(w, getf(w)); push(w, w->sr[CS]); push(w, w->ip);
     w->iff = 0; w->tf = 0;
     w->ip = rd16p(w, vec * 4);
     w->sr[CS] = rd16p(w, vec * 4 + 2);
 }
 
-static inline void szp(ws_t *w, uint32_t v, int wide) {
+AI void szp(ws_t *w, uint32_t v, int wide) {
     w->zf = (v & (wide ? 0xFFFF : 0xFF)) == 0;
     w->sf = (v >> (wide ? 15 : 7)) & 1;
-    w->pf = !__builtin_parity(v & 0xFF);
+    w->pf = par8[v & 0xFF];       /* tabla: en SH4 __builtin_parity es una llamada a libgcc */
 }
 
-static uint32_t alu(ws_t *w, int op, uint32_t a, uint32_t b, int wide) {
+AI uint32_t alu(ws_t *w, int op, uint32_t a, uint32_t b, int wide) {
     uint32_t mask = wide ? 0xFFFF : 0xFF, sign = wide ? 0x8000 : 0x80, r;
     uint32_t c = (op == 2 || op == 3) ? w->cf : 0;
     switch (op) {
@@ -382,7 +415,7 @@ static uint32_t shiftop(ws_t *w, int op, uint32_t v, int cnt, int wide) {
     return v;
 }
 
-static void modrm(ws_t *w) {
+AI void modrm(ws_t *w) {
     uint8_t m = fetch8(w);
     w->mod = m >> 6; w->reg = (m >> 3) & 7; w->rm = m & 7;
     if (w->mod == 3) return;
@@ -404,21 +437,21 @@ static void modrm(ws_t *w) {
     w->cyc -= 1;
 }
 
-static uint32_t rm_get(ws_t *w, int wide) {
+AI uint32_t rm_get(ws_t *w, int wide) {
     if (w->mod == 3) return wide ? w->r[w->rm] : *r8p(w, w->rm);
     return wide ? rd16s(w, w->easeg, w->ea) : rd8(w, phys(w, w->easeg, w->ea));
 }
-static void rm_set(ws_t *w, int wide, uint32_t v) {
+AI void rm_set(ws_t *w, int wide, uint32_t v) {
     if (w->mod == 3) { if (wide) w->r[w->rm] = v; else *r8p(w, w->rm) = v; }
     else if (wide) wr16s(w, w->easeg, w->ea, v);
     else wr8(w, phys(w, w->easeg, w->ea), v);
 }
-static inline uint32_t reg_get(ws_t *w, int wide) { return wide ? w->r[w->reg] : *r8p(w, w->reg); }
-static inline void reg_set(ws_t *w, int wide, uint32_t v) {
+AI uint32_t reg_get(ws_t *w, int wide) { return wide ? w->r[w->reg] : *r8p(w, w->reg); }
+AI void reg_set(ws_t *w, int wide, uint32_t v) {
     if (wide) w->r[w->reg] = v; else *r8p(w, w->reg) = v;
 }
 
-static int cond(ws_t *w, int c) {
+AI int cond(ws_t *w, int c) {
     int r;
     switch (c >> 1) {
     case 0: r = w->of; break;
@@ -515,7 +548,10 @@ static void do_string(ws_t *w, int op, int rep) {
     }
 }
 
-static void cpu_step(ws_t *w) {
+#ifdef WS_OPHIST
+uint64_t ws_ophist[256];
+#endif
+AI void cpu_step(ws_t *w) {
     int rep = 0;
     uint8_t op;
 #ifdef WS_PROFILE
@@ -526,21 +562,24 @@ static void cpu_step(ws_t *w) {
 #ifdef WS_TRACE
     { static int n; if (n < WS_TRACE) { fprintf(stderr, "%04X:%04X %02X AX=%04X BX=%04X CX=%04X DX=%04X SP=%04X\n", w->sr[CS], w->ip, rd8(w, phys(w, CS, w->ip)), w->r[AX], w->r[BX], w->r[CX], w->r[DX], w->r[SP]); n++; } }
 #endif
-    for (;;) {
-        op = fetch8(w);
+    op = fetch8(w);
+    while (__builtin_expect(opclass[op] & 1, 0)) {   /* prefijos: una consulta de tabla en vez de 7 comparaciones */
         switch (op) {
-        case 0x26: w->ovr = ES; continue;
-        case 0x2E: w->ovr = CS; continue;
-        case 0x36: w->ovr = SS; continue;
-        case 0x3E: w->ovr = DS; continue;
-        case 0xF0: continue;
-        case 0xF2: rep = 2; continue;
-        case 0xF3: rep = 1; continue;
+        case 0x26: w->ovr = ES; break;
+        case 0x2E: w->ovr = CS; break;
+        case 0x36: w->ovr = SS; break;
+        case 0x3E: w->ovr = DS; break;
+        case 0xF2: rep = 2; break;
+        case 0xF3: rep = 1; break;
+        default: break;                               /* 0xF0 LOCK */
         }
-        break;
+        op = fetch8(w);
     }
+#ifdef WS_OPHIST
+    { extern uint64_t ws_ophist[256]; ws_ophist[op]++; }
+#endif
 
-    if (op < 0x40 && (op & 7) < 6) {
+    if (opclass[op] & 2) {                            /* ALU r/m,reg / reg,r/m / acc,imm (0x00-0x3F, formas 0-5) */
         int a = (op >> 3) & 7, form = op & 7;
         uint32_t x, y, r;
         switch (form) {
@@ -605,7 +644,7 @@ static void cpu_step(ws_t *w) {
     case 0x6C: case 0x6D: case 0x6E: case 0x6F: break; /* INS/OUTS: TODO */
     case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x77:
     case 0x78: case 0x79: case 0x7A: case 0x7B: case 0x7C: case 0x7D: case 0x7E: case 0x7F: {
-        int8_t d = fetch8(w); if (cond(w, op & 15)) { w->ip += d; w->cyc -= 3; } break; }
+        int8_t d = fetch8(w); if (cond(w, op & 15)) { w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); } break; }
     case 0x80: case 0x81: case 0x82: case 0x83: {
         int wide = op & 1; modrm(w);
         uint32_t x = rm_get(w, wide), y;
@@ -683,15 +722,15 @@ static void cpu_step(ws_t *w) {
             w->r[CX]--; take = w->r[CX] != 0;
             if (op == 0xE0) take = take && !w->zf; else if (op == 0xE1) take = take && w->zf;
         }
-        if (take) { w->ip += d; w->cyc -= 3; } break; }
+        if (take) { w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); } break; }
     case 0xE4: *r8p(w, 0) = in8(w, fetch8(w)); break;
     case 0xE5: { uint8_t p = fetch8(w); w->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
     case 0xE6: ws_out(w, fetch8(w), w->r[AX] & 0xFF); break;
     case 0xE7: { uint8_t p = fetch8(w); ws_out(w, p, w->r[AX] & 0xFF); ws_out(w, p + 1, w->r[AX] >> 8); break; }
     case 0xE8: { int16_t d = fetch16(w); push(w, w->ip); w->ip += d; w->cyc -= 3; break; }
-    case 0xE9: { int16_t d = fetch16(w); w->ip += d; w->cyc -= 3; break; }
+    case 0xE9: { int16_t d = fetch16(w); w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); break; }
     case 0xEA: { uint16_t o = fetch16(w), s = fetch16(w); w->ip = o; w->sr[CS] = s; w->cyc -= 4; break; }
-    case 0xEB: { int8_t d = fetch8(w); w->ip += d; w->cyc -= 3; break; }
+    case 0xEB: { int8_t d = fetch8(w); w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); break; }
     case 0xEC: *r8p(w, 0) = in8(w, w->r[DX] & 0xFF); break;
     case 0xED: { uint8_t p = w->r[DX]; w->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
     case 0xEE: ws_out(w, w->r[DX] & 0xFF, w->r[AX] & 0xFF); break;
@@ -753,6 +792,9 @@ static void build_tables(void) {
         uint32_t v = 0;
         for (int x = 0; x < 8; x++) v |= (uint32_t)((b >> (7 - x)) & 1) << (28 - 4 * x);
         exp8[b] = v;
+        par8[b] = !__builtin_parity(b);
+        opclass[b] = (uint8_t)(((b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E || b == 0xF0 || b == 0xF2 || b == 0xF3) ? 1 : 0) |
+                               ((b < 0x40 && (b & 7) < 6) ? 2 : 0));
     }
     col12_ready = 1;
 }
@@ -1318,8 +1360,8 @@ static void snd_sample(ws_t *w, int adv) {
         w->sctr[c] = cnt;
         int s;
         if (c == 1 && (ctl & 0x20)) {                 /* voz */
-            s = w->io[0x89] >> 4;
-            l += s * 15; r += s * 15;                 /* volumen fijo, sin nibbles */
+            s = (w->io[0x89] * 15) >> 4;              /* muestra de 8 bits completa (antes solo el nibble alto) */
+            l += s; r += s;                           /* volumen fijo (puerto 0x94 sin emular) */
             continue;
         }
         if (c == 3 && (ctl & 0x80)) s = (w->lfsr & 1) ? 15 : 0;
@@ -1371,6 +1413,8 @@ static void snd_line(ws_t *w) {
 }
 
 void ws_audio_set_rate(ws_t *w, int hz) { w->a_rate = hz > 8000 ? hz : 8000; }
+int ws_audio_avail(const ws_t *w) { return (int)(w->a_w - w->a_r); }
+void ws_audio_clear(ws_t *w) { w->a_r = w->a_w; }
 
 int ws_audio_read(ws_t *w, int16_t *out, int max_frames) {
     int n = 0;
@@ -1382,10 +1426,18 @@ int ws_audio_read(ws_t *w, int16_t *out, int max_frames) {
     return n;
 }
 
+#ifdef WS_DCPROF
+extern uint64_t ws_prof_ns(void);
+uint64_t ws_prof_acc[4];
+#define PT(v) uint64_t v = ws_prof_ns()
+#else
+#define PT(v)
+#endif
 static void run_line(ws_t *w, int l) {
     w->line = l;
     if (l == 144) { raise_irq(w, 6); vb_tick(w); }
     if (l == w->io[0x03]) raise_irq(w, 4);
+    PT(p0);
     w->cyc += LINE_CYCLES;
     while (w->cyc > 0) {
         uint8_t pend = w->irq_status & w->io[0xB2];
@@ -1399,8 +1451,14 @@ static void run_line(ws_t *w, int l) {
         if (w->halted) { w->cyc = 0; break; }
         cpu_step(w);
     }
+    PT(p1);
     if (l < WS_H && !w->skip_render) { if (w->scene_on) scene_line(w, l); else render_line(w, l); }
+    PT(p2);
     snd_line(w);
+    PT(p3);
+#ifdef WS_DCPROF
+    ws_prof_acc[0] += p1 - p0; ws_prof_acc[1] += p2 - p1; ws_prof_acc[2] += p3 - p2;
+#endif
     hb_tick(w);
 }
 

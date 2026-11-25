@@ -99,6 +99,8 @@ const uint16_t *ws_video(const ws_t *w);
 /* Audio: estereo interleaved int16. ws_audio_read devuelve las tramas disponibles (<= max_frames). */
 void ws_audio_set_rate(ws_t *w, int hz);   /* por defecto 44100 */
 int ws_audio_read(ws_t *w, int16_t *out, int max_frames);
+int ws_audio_avail(const ws_t *w);         /* tramas en el anillo */
+void ws_audio_clear(ws_t *w);              /* descarta lo pendiente (al salir de una pausa) */
 
 int ws_is_color(const ws_t *w);
 int ws_is_vertical(const ws_t *w);

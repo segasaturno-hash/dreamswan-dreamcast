@@ -2,9 +2,22 @@
 TARGET = wsdc.elf
 OBJS = dc/main.o dc/gpu.o core/ws.o
 
-KOS_CFLAGS += -O3 -ffast-math -fomit-frame-pointer -fno-strict-aliasing -std=gnu11 -Icore
+# -fbuiltin: KOS compila con -fno-builtin y entonces cada memcpy/memcmp pequeno es una llamada
+KOS_CFLAGS += -O3 -fbuiltin -ffast-math -fomit-frame-pointer -fno-strict-aliasing -std=gnu11 -Icore $(EXTRA)
 # Ruta de la ROM en el disco/dc-tool (ej. -DROM_PATH=\"/pc/home/user/game.ws\" para dc-tool-ip)
 # KOS_CFLAGS += -DROM_PATH=\"/cd/game.ws\"
+
+# Pruebas sin disco: make ROMDISK=ruta/juego.ws mete la ROM en un romdisk (/rd/game.ws) dentro del .elf
+.DEFAULT_GOAL := all
+ifdef ROMDISK
+OBJS += romdisk.o
+KOS_CFLAGS += -DWSDC_ROMDISK
+romdisk.o: $(ROMDISK)
+	rm -rf romdisk_dir && mkdir -p romdisk_dir && cp "$(ROMDISK)" romdisk_dir/game.ws
+	$(KOS_GENROMFS) -f romdisk.img -d romdisk_dir > /dev/null
+	$(KOS_BASE)/utils/bin2o/bin2o romdisk.img romdisk romdisk.o
+	rm -rf romdisk_dir romdisk.img
+endif
 
 all: rm-elf $(TARGET)
 
@@ -13,7 +26,7 @@ include $(KOS_BASE)/Makefile.rules
 endif
 
 clean: rm-elf
-	-rm -f $(OBJS)
+	-rm -f $(OBJS) romdisk.o
 
 rm-elf:
 	-rm -f $(TARGET)
