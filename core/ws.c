@@ -108,13 +108,18 @@ struct ws {
     struct bsnap {                /* copia de mapas/OAM/scroll al abrir cada banda (los quads se generan al cerrarla) */
         uint8_t bg[2048], fg[2048], oam[512];
         uint8_t scx[2], scy[2], first, count;
+        uint8_t sprset;          /* copia de la tabla de sprites (spr_lat) vigente en la banda */
         /* Las bandas que solo cambian el scroll (parallax) no copian los mapas: apuntan a la copia de una banda
          * anterior mientras esas paginas no se escriban. ref = banda que tiene la copia (-1 = capa sin copia),
          * base = direccion en IRAM de lo copiado. */
         int16_t ref[3];
         uint16_t base[3];
     } bsnap[WS_SCENE_MAX_BANDS];
-    uint8_t mdirty;               /* capas cuyo mapa/OAM se ha escrito desde la ultima banda (bit0 BG, bit1 FG, bit2 OAM) */
+    uint8_t mdirty;               /* capas cuyo mapa se ha escrito desde la ultima banda (bit0 BG, bit1 FG) */
+    /* Copia interna de la tabla de sprites (como el hardware: se toma en la linea 142 y se usa para dibujar despues).
+     * Dos copias: las bandas de la escena guardan cual estaba vigente al abrirse. */
+    uint8_t spr_lat[2][512];
+    uint8_t spr_lat_n[2], spr_cur, spr_newlatch;
     uint16_t pcache12[256];
     uint16_t pcache[256];
     uint8_t pshadow[512];
@@ -1049,14 +1054,13 @@ static void draw_layer(ws_t *w, int y, uint32_t map, int scx, int scy, int fg, i
 }
 
 static void draw_sprites(ws_t *w, int y, int m, uint32_t trmask, uint16_t *line, const uint8_t *opq) {
-    const uint8_t *oam = w->iram + ((w->io[0x04] & 0x3F) << 9);
-    int first = w->io[0x05] & 127, n = w->io[0x06];
-    if (n > 128) n = 128;
+    const uint8_t *tab = w->spr_lat[w->spr_cur];      /* copia tomada en la linea 142 */
+    int n = w->spr_lat_n[w->spr_cur];
     /* ventana de sprites (puerto 0x00 bit 3): cada sprite elige con el bit 12 de su atributo si se ve dentro (0) o fuera (1) */
     int swin = (w->io[0x00] & 8) != 0, sx1 = w->io[0x0C], sx2 = w->io[0x0E];
     int syin = y >= w->io[0x0D] && y <= w->io[0x0F];
     for (int i = n - 1; i >= 0; i--) {
-        const uint8_t *s = oam + ((first + i) & 127) * 4;
+        const uint8_t *s = tab + i * 4;
         int ry = (y - s[2]) & 255;
         if (ry >= 8) continue;
         uint16_t attr = s[0] | (s[1] << 8);
@@ -1262,7 +1266,8 @@ static int band_open(ws_t *w, int l) {
                              (uint16_t)((w->io[0x04] & 0x3F) << 9) };
         uint8_t *dst[3] = { s->bg, s->fg, s->oam };
         const struct bsnap *prev = sc->nbands ? &w->bsnap[sc->nbands - 1] : NULL;
-        for (int k = 0; k < 3; k++) {
+        s->ref[2] = -1;                                   /* la OAM ya no se copia por banda: se usa spr_lat */
+        for (int k = 0; k < 2; k++) {
             s->ref[k] = -1;
             if (!(b->layers & (1 << k))) continue;
             if (prev && prev->ref[k] >= 0 && prev->base[k] == base[k] && !(w->mdirty & (1 << k))) {
@@ -1277,6 +1282,7 @@ static int band_open(ws_t *w, int l) {
     }
     s->scx[0] = w->io[0x10]; s->scy[0] = w->io[0x11]; s->scx[1] = w->io[0x12]; s->scy[1] = w->io[0x13];
     s->first = w->io[0x05] & 127; s->count = w->io[0x06] > 128 ? 128 : w->io[0x06];
+    s->sprset = w->spr_cur;
     sc->nbands++;
     w->bopen = 1;
     return 0;
@@ -1298,8 +1304,9 @@ static void band_finalize(ws_t *w, int bi) {
     }
     b->spr_first = (uint16_t)sc->nspr;
     if (b->layers & 4) {
-        for (int i = s->count - 1; i >= 0; i--) {
-            const uint8_t *sp = w->bsnap[s->ref[2]].oam + ((s->first + i) & 127) * 4;
+        const uint8_t *tab = w->spr_lat[s->sprset];
+        for (int i = w->spr_lat_n[s->sprset] - 1; i >= 0; i--) {
+            const uint8_t *sp = tab + i * 4;
             int sy = sp[2], sx = sp[3];
             if ((sy >= 144 && sy <= 248) || (sx >= 224 && sx <= 248)) continue;    /* fuera de pantalla */
             int ty = sy >= 249 ? sy - 256 : sy;
@@ -1316,12 +1323,13 @@ static void band_finalize(ws_t *w, int bi) {
     b->spr_count = (uint16_t)(sc->nspr - b->spr_first);
 }
 
-static const uint8_t sig_ports[20] = { 0x00, 0x01, 0x04, 0x05, 0x06, 0x07, 0x10, 0x11, 0x12, 0x13, 0x14, 0x60,
+/* puertos 0x04-0x06 (tabla de sprites) fuera: solo cuentan al copiarse en la linea 142 (spr_newlatch parte la banda) */
+static const uint8_t sig_ports[17] = { 0x00, 0x01, 0x07, 0x10, 0x11, 0x12, 0x13, 0x14, 0x60,
                                         0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F };   /* ventanas: cambian la banda */
 
 static int sig_changed(ws_t *w) {
     int ch = 0;
-    for (int i = 0; i < 20; i++)
+    for (int i = 0; i < (int)sizeof sig_ports; i++)
         if (w->sig[i] != w->io[sig_ports[i]]) { w->sig[i] = w->io[sig_ports[i]]; ch = 1; }
     return ch;
 }
@@ -1330,10 +1338,9 @@ static int sig_changed(ws_t *w) {
 static int map_dirty(ws_t *w) {
     uint8_t d = w->io[0x00];
     int dirty = 0, p, n;
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 2; k++) {
         if (k == 0 && (d & 1)) { p = ((w->io[0x07] & 0x0F) << 11) >> 8; n = 8; }
         else if (k == 1 && (d & 2)) { p = (((w->io[0x07] >> 4) & 0x0F) << 11) >> 8; n = 8; }
-        else if (k == 2 && (d & 4)) { p = ((w->io[0x04] & 0x3F) << 9) >> 8; n = 2; }
         else continue;
         int dk = 0;
         for (int i = 0; i < n; i++) { dk |= w->dpage[p + i] & 2; w->dpage[p + i] &= ~2; }
@@ -1354,6 +1361,7 @@ static void scene_line(ws_t *w, int l) {
         sig_changed(w);
         map_dirty(w);
         w->mdirty = 7;                              /* la primera banda del frame siempre copia */
+        w->spr_newlatch = 0;
         if (band_open(w, 0)) fallback = 1;
     } else if ((mf = tiles_midframe(w)) < 0) {
         fallback = 1; why = 2;                      /* tile reescrito dos veces en el frame, o cambio de modo de tiles */
@@ -1363,6 +1371,8 @@ static void scene_line(ws_t *w, int l) {
         if (pch) { scene_pal_to(w, sc->palB); sc->has_palB = 1; }   /* las bandas desde aqui usan la paleta B */
         int ch = sig_changed(w);
         ch |= map_dirty(w);
+        ch |= w->spr_newlatch;                      /* copia nueva de la tabla de sprites (linea 142) */
+        w->spr_newlatch = 0;
         ch |= mf;                                   /* versiones B nuevas: las bandas siguientes las usan */
         ch |= pch;
         if (ch) {
@@ -1491,6 +1501,7 @@ void ws_reset(ws_t *w) {
     memset(w->iram, 0, sizeof w->iram);
     memset(w->io, 0, sizeof w->io);
     memset(&w->c, 0, sizeof w->c);
+    w->spr_lat_n[0] = w->spr_lat_n[1] = 0; w->spr_cur = 0; w->spr_newlatch = 0;
     w->c.sr[CS] = 0xFFFF; w->c.ip = 0;
     w->cyc_debt = 0; w->line = 0; w->irq_status = 0;
     w->io[0xC0] = w->io[0xC1] = w->io[0xC2] = w->io[0xC3] = 0xFF;
@@ -1659,8 +1670,20 @@ static void __attribute__((noinline)) cpu_line(ws_t *w) {
     w->c = cc;
 }
 
+/* Linea 142: el hardware copia la tabla de sprites (entradas first..first+count-1 de la tabla en 0x04) */
+static void spr_latch(ws_t *w) {
+    int n = w->io[0x06], first = w->io[0x05] & 127, c = w->spr_cur ^ 1;
+    if (n > 128) n = 128;
+    const uint8_t *oam = w->iram + ((w->io[0x04] & 0x3F) << 9);
+    for (int i = 0; i < n; i++) memcpy(&w->spr_lat[c][i * 4], oam + ((first + i) & 127) * 4, 4);
+    w->spr_lat_n[c] = (uint8_t)n;
+    w->spr_cur = (uint8_t)c;
+    w->spr_newlatch = 1;
+}
+
 static void run_line(ws_t *w, int l) {
     w->line = l;
+    if (l == 142) spr_latch(w);
     if (l == 144) { raise_irq(w, 6); vb_tick(w); }
     if (l == w->io[0x03]) raise_irq(w, 4);
     PT(p0);

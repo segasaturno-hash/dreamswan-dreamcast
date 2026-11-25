@@ -173,7 +173,8 @@ int main(void) {
        C (120,50) fuera, bit12=1 -> visible. D (60,60) dentro, bit12=1 -> oculto. */
     spr(w, 0, 60, 50, 0); spr(w, 1, 100, 50, 0); spr(w, 2, 120, 50, 1); spr(w, 3, 60, 60, 1);
     ws_out(w, 0x06, 4);
-    ws_out(w, 0x00, 0x0D); ws_run_frame(w);
+    /* la tabla de sprites se copia en la linea 142: los cambios se ven en el frame siguiente (como el hardware) */
+    ws_out(w, 0x00, 0x0D); ws_run_frame(w); ws_run_frame(w);
     CHECK(px(w, 60, 50) == SPR, "sprite A (dentro, bit12=0) visible (%04x)", px(w, 60, 50));
     CHECK(px(w, 100, 50) == BG, "sprite B (fuera, bit12=0) oculto (%04x)", px(w, 100, 50));
     CHECK(px(w, 120, 50) == SPR, "sprite C (fuera, bit12=1) visible (%04x)", px(w, 120, 50));
@@ -186,7 +187,7 @@ int main(void) {
 
     /* un sprite a caballo del borde izquierdo de la ventana se recorta por pixel */
     spr(w, 0, 36, 50, 0); ws_out(w, 0x06, 1);
-    ws_out(w, 0x00, 0x0D); ws_run_frame(w);
+    ws_out(w, 0x00, 0x0D); ws_run_frame(w); ws_run_frame(w);
     CHECK(px(w, 39, 50) == BG && px(w, 40, 50) == SPR && px(w, 43, 50) == SPR, "sprite a caballo del borde: recorte por pixel (%04x %04x)", px(w, 39, 50), px(w, 40, 50));
 
     ws_destroy(w);

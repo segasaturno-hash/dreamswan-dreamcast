@@ -68,7 +68,8 @@ int main(void) {
     ws_poke(w, 0x1400, attr & 0xFF); ws_poke(w, 0x1401, attr >> 8);
     ws_poke(w, 0x1402, 0); ws_poke(w, 0x1403, 100);
     ws_out(w, 0x00, 7);
-    ws_run_frame(w);
+    ws_run_frame(w);                     /* la tabla de sprites se copia en la linea 142 de este frame... */
+    ws_run_frame(w);                     /* ...y se dibuja en el siguiente (como el hardware) */
     CHECK(fb[100] == 0xF800, "sprite px 0 rojo (paleta 9 color 1): %04x", fb[100]);
     CHECK(fb[99] != 0xF800 && fb[108] != 0xF800, "sprite acotado");
 
