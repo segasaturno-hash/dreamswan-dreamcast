@@ -3,7 +3,9 @@
  *  - Paleta de la PVR en ARGB4444 (exacta para los 12 bits de WS): bancos 0..15 opacos (BG), 16..31 con color 0 transparente.
  *    Si el juego cambia la paleta a mitad de frame, la version nueva va en los bancos 32..63 (mismo reparto) y las bandas
  *    siguientes (palset = 1) usan esas cabeceras.
- *  - BG en la lista OP; FG y sprites en la lista PT (punch-through, orden de envio con depth ALWAYS y sin escritura de Z).
+ *  - Lista OP: color de fondo (puerto 0x01) por banda y franja de respaldo. Lista PT (punch-through, orden de envio con
+ *    depth ALWAYS y sin escritura de Z): BG, sprites de detras, FG, sprites de delante. El BG va en PT porque su color 0
+ *    tambien es transparente (deja ver el color de fondo), con los bancos transparentes 16..31 como el FG.
  *  - Las lineas que el nucleo no pudo describir (sw_from..143) llegan como una textura RGB565 sin twiddle.
  *  - Lista TR para lo que va por encima (texto, menus): ver gpu_emit_* y dc/osd.c.
  *  - En la Dreamcast los vertices se escriben directamente en las store queues (Direct Rendering de KOS); con el KOS
@@ -248,13 +250,6 @@ void gpu_frame_game(const ws_t *w) {
         g_ps = b->palset;
         gpu_emit_hdr(&hdr_flat); g_cur = -1;
         flat_quad(0, b->y0, WS_W, b->y1, rgb565_to_argb(b->bgc));
-        if (b->layers & 1)
-            for (int p = 0; p < 16; p++) {
-                int n = b->bg_first[p + 1] - b->bg_first[p];
-                if (!n) continue;
-                g_pt = 0; g_pal = p;
-                for (int i = b->bg_first[p]; i < b->bg_first[p + 1]; i++) tile_quad(&sc->quads[i], b->y0, b->y1);
-            }
     }
     if (sc->sw_from < WS_H) {
         gpu_emit_hdr(&hdr_strip); g_cur = -1;
@@ -267,6 +262,12 @@ void gpu_frame_game(const ws_t *w) {
     for (int bi = 0; bi < sc->nbands; bi++) {
         const ws_band_t *b = &sc->band[bi];
         g_ps = b->palset;
+        if (b->layers & 1)
+            for (int p = 0; p < 16; p++) {
+                if (b->bg_first[p + 1] == b->bg_first[p]) continue;
+                g_pt = 1; g_pal = p;
+                for (int i = b->bg_first[p]; i < b->bg_first[p + 1]; i++) tile_quad(&sc->quads[i], b->y0, b->y1);
+            }
         if (b->layers & 4) draw_sprites(sc, b, 0);
         if (b->layers & 2) {
             clip_rect_t frc[4];                       /* region donde el FG se ve (ventana de la pantalla 2) */

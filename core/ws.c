@@ -1022,10 +1022,15 @@ static void draw_layer(ws_t *w, int y, uint32_t map, int scx, int scy, int fg, i
         int hf = (e & 0x4000) != 0, tr = (trmask >> pal) & 1;
         int n = 8 - px;
         if (n > WS_W - x) n = WS_W - x;
-        if (!fg) {                                    /* BG: sin transparencia ni mascara de opacidad */
+        if (!fg && !tr) {                             /* BG con paleta opaca: sin mascara de opacidad */
             uint16_t *d = line + x;
             if (!hf) for (int i = 0; i < n; i++) d[i] = pc[(pix >> (28 - 4 * (px + i))) & 15];
             else     for (int i = 0; i < n; i++) d[i] = pc[(pix >> (4 * (px + i))) & 15];
+        } else if (!fg) {                             /* BG con color 0 transparente: deja el color de fondo (0x01) */
+            if (pix) for (int i = 0; i < n; i++) {
+                int c = (pix >> (hf ? 4 * (px + i) : 28 - 4 * (px + i))) & 15;
+                if (c) line[x + i] = pc[c];
+            }
         } else if (!(tr && pix == 0)) {               /* FG: un tile vacio y transparente no pinta nada */
             for (int i = 0; i < n; i++) {
                 int c = (pix >> (hf ? 4 * (px + i) : 28 - 4 * (px + i))) & 15;
@@ -1209,7 +1214,7 @@ static int gen_layer(const ws_t *w, const uint8_t *map, int scx, int scy, int fg
             int tile = e & 0x1FF, pal = (e >> 9) & 15;
             if (w->color) tile |= ((e >> 13) & 1) << 9;
             int vb = w->tvb[tile] <= bi;                                    /* version B (atlas B) para esta banda */
-            if (fg && (vb ? w->temptyB[tile] : w->tempty[tile]) && ((trmask >> pal) & 1)) continue;   /* tile FG vacio */
+            if ((vb ? w->temptyB[tile] : w->tempty[tile]) && ((trmask >> pal) & 1)) continue;   /* tile vacio y transparente */
             ws_quad_t *q = &tmp[n++];
             q->x = (int16_t)(c * 8 - scx); q->y = (int16_t)y;
             q->tile = (uint16_t)(tile | (vb ? 1024 : 0)); q->pal = (uint8_t)pal; q->flip = (uint8_t)((e >> 14) & 3);
