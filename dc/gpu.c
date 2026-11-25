@@ -1,6 +1,8 @@
 /* wsdc - backend PVR.
  *  - Atlas de tiles: textura 256x256 paletizada 4bpp twiddled (32x32 tiles), en VRAM. Solo se re-suben los tiles que cambian.
  *  - Paleta de la PVR en ARGB4444 (exacta para los 12 bits de WS): bancos 0..15 opacos (BG), 16..31 con color 0 transparente.
+ *    Si el juego cambia la paleta a mitad de frame, la version nueva va en los bancos 32..63 (mismo reparto) y las bandas
+ *    siguientes (palset = 1) usan esas cabeceras.
  *  - BG en la lista OP; FG y sprites en la lista PT (punch-through, orden de envio con depth ALWAYS y sin escritura de Z).
  *  - Las lineas que el nucleo no pudo describir (sw_from..143) llegan como una textura RGB565 sin twiddle.
  *  - Lista TR para lo que va por encima (texto, menus): ver gpu_emit_* y dc/osd.c.
@@ -21,12 +23,12 @@
 
 static pvr_ptr_t atlas_vram[2], strip_vram;                 /* atlas A (estado al inicio del frame) y B (tiles reescritos a mitad de frame) */
 static uint8_t atlas_shadow[2][32768] __attribute__((aligned(32)));
-static uint16_t last_pal[512];
-static int pal_valid;
+static uint16_t last_pal[512], last_palB[512];
+static int pal_valid, palB_valid;
 
-static pvr_poly_hdr_t hdr_flat, hdr_strip, hdr_bg[2][16], hdr_pt[2][16];
+static pvr_poly_hdr_t hdr_flat, hdr_strip, hdr_bg[2][2][16], hdr_pt[2][2][16];   /* [atlas][juego de paleta][banco] */
 /* Cabecera activa: se vuelve a enviar solo cuando cambia (lista, atlas o banco de paleta). g_cur = -1 tras una cabecera ajena. */
-static int g_pt, g_pal, g_cur = -1;
+static int g_pt, g_pal, g_ps, g_cur = -1;
 
 /* Orientacion y tamano: toda la geometria del juego sale de vtx(), que proyecta con g_view. */
 static int g_rot = GPU_ROT_NONE, g_viewmode = VIEW_FIT;
@@ -99,16 +101,17 @@ void gpu_init(void) {
     pvr_poly_compile(&hdr_flat, &c);
 
     for (int a = 0; a < 2; a++)
-        for (int b = 0; b < 16; b++) {
-            pvr_poly_cxt_txr(&c, PVR_LIST_OP_POLY, PVR_TXRFMT_PAL4BPP | PVR_TXRFMT_4BPP_PAL(b),
-                             256, 256, atlas_vram[a], PVR_FILTER_NEAREST);
-            set_state(&c);
-            pvr_poly_compile(&hdr_bg[a][b], &c);
-            pvr_poly_cxt_txr(&c, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL4BPP | PVR_TXRFMT_4BPP_PAL(16 + b),
-                             256, 256, atlas_vram[a], PVR_FILTER_NEAREST);
-            set_state(&c);
-            pvr_poly_compile(&hdr_pt[a][b], &c);
-        }
+        for (int ps = 0; ps < 2; ps++)
+            for (int b = 0; b < 16; b++) {
+                pvr_poly_cxt_txr(&c, PVR_LIST_OP_POLY, PVR_TXRFMT_PAL4BPP | PVR_TXRFMT_4BPP_PAL(32 * ps + b),
+                                 256, 256, atlas_vram[a], PVR_FILTER_NEAREST);
+                set_state(&c);
+                pvr_poly_compile(&hdr_bg[a][ps][b], &c);
+                pvr_poly_cxt_txr(&c, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL4BPP | PVR_TXRFMT_4BPP_PAL(32 * ps + 16 + b),
+                                 256, 256, atlas_vram[a], PVR_FILTER_NEAREST);
+                set_state(&c);
+                pvr_poly_compile(&hdr_pt[a][ps][b], &c);
+            }
     pvr_poly_cxt_txr(&c, PVR_LIST_OP_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED,
                      256, 256, strip_vram, PVR_FILTER_NEAREST);
     set_state(&c);
@@ -123,7 +126,7 @@ void gpu_shutdown(void) {
 }
 
 /* Tras cargar otra ROM: la paleta y el atlas se vuelven a subir enteros (el nucleo marca all_dirty). */
-void gpu_reset(void) { pal_valid = 0; }
+void gpu_reset(void) { pal_valid = 0; palB_valid = 0; }
 
 /* No tocar texturas/paleta mientras la PVR dibuja el frame anterior: llamar antes de gpu_upload. */
 void gpu_wait_render(void) { pvr_wait_render_done(); }
@@ -151,6 +154,11 @@ void gpu_upload(const ws_t *w) {
         for (int i = 0; i < 512; i++) pvr_set_pal_entry(i, sc->pal[i]);
         memcpy(last_pal, sc->pal, sizeof last_pal);
         pal_valid = 1;
+    }
+    if (sc->has_palB && (!palB_valid || memcmp(last_palB, sc->palB, sizeof last_palB))) {
+        for (int i = 0; i < 512; i++) pvr_set_pal_entry(512 + i, sc->palB[i]);
+        memcpy(last_palB, sc->palB, sizeof last_palB);
+        palB_valid = 1;
     }
 
     if (sc->sw_from < WS_H)
@@ -189,8 +197,8 @@ static inline void tile_quad_r(const ws_quad_t *q, const clip_rect_t *c) {
     int tv0 = (q->flip & 2) ? 8 - sy0 : sy0, tv1 = (q->flip & 2) ? 8 - sy1 : sy1;
     int ab = q->tile >> 10, tl = q->tile & 1023;
     int ax = (tl & 31) * 8, ay = (tl >> 5) * 8;
-    int key = (g_pt << 8) | (ab << 4) | g_pal;
-    if (key != g_cur) { gpu_emit_hdr(g_pt ? &hdr_pt[ab][g_pal] : &hdr_bg[ab][g_pal]); g_cur = key; }
+    int key = (g_ps << 9) | (g_pt << 8) | (ab << 4) | g_pal;
+    if (key != g_cur) { gpu_emit_hdr(g_pt ? &hdr_pt[ab][g_ps][g_pal] : &hdr_bg[ab][g_ps][g_pal]); g_cur = key; }
     const float k = 1.0f / 256.0f;
     quad(cx0, cy0, cx1, cy1, (ax + tu0) * k, (ay + tv0) * k, (ax + tu1) * k, (ay + tv1) * k);
 }
@@ -237,6 +245,7 @@ void gpu_frame_game(const ws_t *w) {
     pvr_list_begin(PVR_LIST_OP_POLY); dr_begin(); g_cur = -1;
     for (int bi = 0; bi < sc->nbands; bi++) {
         const ws_band_t *b = &sc->band[bi];
+        g_ps = b->palset;
         gpu_emit_hdr(&hdr_flat); g_cur = -1;
         flat_quad(0, b->y0, WS_W, b->y1, rgb565_to_argb(b->bgc));
         if (b->layers & 1)
@@ -257,6 +266,7 @@ void gpu_frame_game(const ws_t *w) {
     pvr_list_begin(PVR_LIST_PT_POLY); dr_begin(); g_cur = -1;
     for (int bi = 0; bi < sc->nbands; bi++) {
         const ws_band_t *b = &sc->band[bi];
+        g_ps = b->palset;
         if (b->layers & 4) draw_sprites(sc, b, 0);
         if (b->layers & 2) {
             clip_rect_t frc[4];                       /* region donde el FG se ve (ventana de la pantalla 2) */

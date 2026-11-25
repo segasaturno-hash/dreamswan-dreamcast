@@ -1113,17 +1113,17 @@ static int tiles_midframe(ws_t *w) {
     return bad ? -1 : any;
 }
 
-static void scene_pal(ws_t *w) {
-    ws_scene_t *sc = &w->scene;
+static void scene_pal_to(ws_t *w, uint16_t *dst) {
     for (int p = 0; p < 16; p++) {
         int tr = w->color ? 1 : ((p & 4) != 0);          /* paleta con color 0 transparente */
         for (int c = 0; c < 16; c++) {
             uint16_t v = w->pcache12[p * 16 + c];
-            sc->pal[p * 16 + c] = 0xF000 | v;
-            sc->pal[256 + p * 16 + c] = (c == 0 && tr) ? v : (0xF000 | v);
+            dst[p * 16 + c] = 0xF000 | v;
+            dst[256 + p * 16 + c] = (c == 0 && tr) ? v : (0xF000 | v);
         }
     }
 }
+static void scene_pal(ws_t *w) { scene_pal_to(w, w->scene.pal); }
 
 static int gen_layer(const ws_t *w, const uint8_t *map, int scx, int scy, int fg, int y0, int y1, ws_quad_t *tmp, int bi) {
     uint32_t trmask = w->color ? 0xFFFFu : 0xF0F0u;
@@ -1164,6 +1164,7 @@ static int band_open(ws_t *w, int l) {
     b->y0 = (uint8_t)l; b->y1 = WS_H;
     b->layers = w->io[0x00] & 7;
     b->lcd = w->io[0x14] & 1;
+    b->palset = (uint8_t)w->scene.has_palB;
     if (!b->lcd) { b->bgc = 0xFFFF; b->layers = 0; }
     else {
         uint8_t bg = w->io[0x01];
@@ -1267,7 +1268,7 @@ static int map_dirty(ws_t *w) {
 static void scene_line(ws_t *w, int l) {
     ws_scene_t *sc = &w->scene;
     if (sc->sw_from < WS_H) { render_line(w, l); return; }
-    int fallback = 0, why = 1, mf = 0;
+    int fallback = 0, why = 1, mf = 0, pch = 0;
     if (l == 0) {
         tiles_sync(w);
         refresh_pal(w);
@@ -1278,12 +1279,14 @@ static void scene_line(ws_t *w, int l) {
         if (band_open(w, 0)) fallback = 1;
     } else if ((mf = tiles_midframe(w)) < 0) {
         fallback = 1; why = 2;                      /* tile reescrito dos veces en el frame, o cambio de modo de tiles */
-    } else if (refresh_pal(w)) {
-        fallback = 1; why = 3;                      /* la paleta de la PVR es global: no se puede cambiar a media imagen */
+    } else if ((pch = refresh_pal(w)) && sc->has_palB) {
+        fallback = 1; why = 3;                      /* segundo cambio de paleta en el frame: la PVR solo tiene sitio para dos */
     } else {
+        if (pch) { scene_pal_to(w, sc->palB); sc->has_palB = 1; }   /* las bandas desde aqui usan la paleta B */
         int ch = sig_changed(w);
         ch |= map_dirty(w);
         ch |= mf;                                   /* versiones B nuevas: las bandas siguientes las usan */
+        ch |= pch;
         if (ch) {
             sc->band[sc->nbands - 1].y1 = (uint8_t)l;
             band_finalize(w, sc->nbands - 1);
@@ -1600,6 +1603,7 @@ void ws_run_visible(ws_t *w) {
         ws_scene_t *sc = &w->scene;
         sc->nbands = 0; sc->nquads = 0; sc->nspr = 0; sc->sw_from = WS_H; sc->sw_reason = 0; sc->ndirty = 0; sc->all_dirty = 0;
         sc->ndirtyB = 0; memset(w->tvb, 0xFF, sizeof w->tvb);
+        sc->has_palB = 0;
         if (!w->tinit) sc->all_dirty = 1;
         w->bopen = 0;
     }

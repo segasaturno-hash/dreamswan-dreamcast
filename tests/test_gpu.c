@@ -103,13 +103,15 @@ static ws_t *make_syn(void) {
 
 static int compare_run(ws_t *A, ws_t *B, int frames, int rot, const char *label) {
     static uint16_t img[WS_STRIDE * WS_H]; static uint8_t drawn[WS_W * WS_H];
-    long bad_frames = 0, bad_px = 0, bframes = 0, maxq = 0, maxb = 0; int shown = 0;
+    long bad_frames = 0, bad_px = 0, bframes = 0, maxq = 0, maxb = 0, pbframes = 0, swframes = 0; int shown = 0;
     for (int fr = 0; fr < frames; fr++) {
         ws_set_input(A, keys_for(fr)); ws_set_input(B, keys_for(fr));
         ws_run_visible(A); ws_run_visible(B);
         gpu_upload(A); gpu_draw(A);
         const ws_scene_t *sc = ws_scene(A);
         if (sc->ndirtyB) bframes++;
+        if (sc->has_palB) pbframes++;
+        if (sc->sw_from < WS_H) swframes++;
         if (sc->nbands > maxb) maxb = sc->nbands;
         if (kstub_nquads > maxq) maxq = kstub_nquads;
         memset(img, 0, sizeof img); memset(drawn, 0, sizeof drawn);
@@ -124,8 +126,8 @@ static int compare_run(ws_t *A, ws_t *B, int frames, int rot, const char *label)
         if (diff) { bad_frames++; bad_px += diff; }
         ws_run_vblank(A); ws_run_vblank(B);
     }
-    printf("%s rot %d, %d frames: %ld con diferencias (%ld px), %ld con atlas B, max %ld bandas, max %ld quads/frame, %d errores de API\n",
-           label, rot, frames, bad_frames, bad_px, bframes, maxb, maxq, kstub_errors);
+    printf("%s rot %d, %d frames: %ld con diferencias (%ld px), %ld con atlas B, %ld con paleta B, %ld con respaldo, max %ld bandas, max %ld quads/frame, %d errores de API\n",
+           label, rot, frames, bad_frames, bad_px, bframes, pbframes, swframes, maxb, maxq, kstub_errors);
     return bad_frames || kstub_errors;
 }
 

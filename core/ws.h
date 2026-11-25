@@ -49,6 +49,7 @@ typedef struct {
      * sprwin: 0 = sin ventana; 1 = activa: cada sprite se ve dentro (flip bit3 = 0) o fuera (bit3 = 1). */
     uint8_t fgwin, sprwin;
     uint8_t fgw[4], sprw[4];
+    uint8_t palset;          /* 0 = paleta del inicio del frame (pal), 1 = paleta cambiada a mitad de frame (palB) */
 } ws_band_t;
 
 typedef struct {
@@ -59,6 +60,10 @@ typedef struct {
     int nspr;
     ws_quad_t spr[WS_SCENE_MAX_SPR];
     uint16_t pal[512];       /* ARGB4444, indice banco*16+color */
+    /* Si el juego cambia la paleta a mitad de frame, la version nueva va en palB (bancos 32..63 de la PVR) y las bandas
+     * siguientes llevan palset = 1. Un segundo cambio en el mismo frame cae al respaldo por software (sw_reason 3). */
+    int has_palB;
+    uint16_t palB[512];
     int sw_reason;           /* 0 ninguno, 1 desbordamiento de bandas/quads, 2 datos de tiles, 3 paleta */
     int sw_from;             /* a partir de esta linea el frame esta en el framebuffer por software (144 = ninguna) */
     int ndirty;              /* tiles cuyo atlas hay que (re)subir */
