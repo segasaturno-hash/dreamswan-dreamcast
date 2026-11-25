@@ -1077,10 +1077,11 @@ static void draw_sprites(ws_t *w, int y, int m, uint32_t trmask, uint16_t *line,
     }
 }
 
+int ws_debug_layers = 7;         /* depuracion: capas que dibuja el render por software (bit0 BG, bit1 FG, bit2 sprites) */
 static void render_line(ws_t *w, int y) {
     uint16_t *line = w->fb + y * WS_STRIDE;
     uint8_t opq[WS_W];
-    uint8_t d = w->io[0x00];
+    uint8_t d = w->io[0x00] & ws_debug_layers;
     if (!(w->io[0x14] & 1)) { for (int x = 0; x < WS_W; x++) line[x] = 0xFFFF; return; }
     refresh_pal(w);
     uint8_t bg = w->io[0x01];

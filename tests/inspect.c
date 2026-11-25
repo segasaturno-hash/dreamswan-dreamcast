@@ -23,7 +23,11 @@ int main(int argc, char **argv) {
     uint8_t *rom = malloc(n); if (fread(rom, 1, n, f) != (size_t)n) return 1; fclose(f);
     ws_t *w = ws_create(); ws_load_rom(w, rom, n);
     int frames = atoi(argv[2]);
-    for (int i = 0; i < frames; i++) { ws_set_input(w, script(i)); ws_run_frame(w); }
+    extern int ws_debug_layers;
+    for (int i = 0; i < frames; i++) {
+        if (i == frames - 1 && getenv("LAYERS")) ws_debug_layers = atoi(getenv("LAYERS"));   /* solo en el ultimo frame */
+        ws_set_input(w, script(i)); ws_run_frame(w);
+    }
     printf("disp(00)=%02X bg(01)=%02X modo(60)=%02X lcd(14)=%02X mapas(07)=%02X\n", ws_port(w, 0), ws_port(w, 1), ws_port(w, 0x60), ws_port(w, 0x14), ws_port(w, 7));
     printf("ventana FG(08-0B)=%02X %02X %02X %02X  sprites(0C-0F)=%02X %02X %02X %02X\n", ws_port(w, 8), ws_port(w, 9), ws_port(w, 10), ws_port(w, 11),
            ws_port(w, 12), ws_port(w, 13), ws_port(w, 14), ws_port(w, 15));
