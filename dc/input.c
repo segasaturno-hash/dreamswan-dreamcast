@@ -31,9 +31,10 @@ static void autotest(pad_t *p) {
         { 17000, 17100, CONT_START, 0, 0 }, { 21000, 21100, CONT_START, 0, 0 },
         { 22000, 25800, CONT_DPAD_RIGHT, 0, 0 },
         { 26000, 26300, CONT_START, 255, 255 },        /* menu de pausa */
-        { 27000, 27100, CONT_DPAD_DOWN, 0, 0 },        /* -> Pantalla */
-        { 27600, 27700, CONT_DPAD_RIGHT, 0, 0 },       /* Original x1 */
-        { 28200, 28300, CONT_DPAD_RIGHT, 0, 0 },       /* Original x2 */
+        { 27000, 27100, CONT_DPAD_DOWN, 0, 0 },        /* -> Modo de video */
+        { 27600, 27700, CONT_DPAD_RIGHT, 0, 0 },       /* 240p */
+        { 28200, 28300, CONT_DPAD_DOWN, 0, 0 },        /* -> Pantalla */
+        { 28800, 28900, CONT_DPAD_RIGHT, 0, 0 },       /* Original x1 */
         { 29500, 29600, CONT_B, 0, 0 },                /* volver */
         { 30500, 40000, CONT_DPAD_RIGHT, 0, 0 },
     };

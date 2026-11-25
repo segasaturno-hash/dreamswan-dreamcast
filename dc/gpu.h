@@ -27,5 +27,8 @@ int gpu_rotation(void);
 /* Tamano de la imagen: VIEW_FIT / VIEW_X1 / VIEW_X2 / VIEW_FULL (proj.h). */
 void gpu_set_view(int view);
 int gpu_view(void);
+/* Modo de video: 0 = 640x480, 1 = 320x240 (240p). Reinicia la PVR: despues hay que llamar a osd_init(). */
+void gpu_set_video(int lowres);
+int gpu_lowres(void);
 void gpu_shutdown(void);
 #endif

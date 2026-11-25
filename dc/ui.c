@@ -11,7 +11,7 @@
 #include "input.h"
 #include "audio.h"
 
-settings_t g_set = { VIEW_FIT, 1, 0, 0 };
+settings_t g_set = { VIEW_FIT, 1, 0, 0, 0 };
 
 /* colores ARGB */
 #define C_BG      0xFF141C2Cu
@@ -229,10 +229,18 @@ void ui_loading(const char *name, int permil) {
 
 static const char *view_name[VIEW_COUNT] = { "Ajustada", "Original x1", "Original x2", "Completa" };
 
+/* 480 <-> 240p. La PVR se reinicia (gpu_set_video) y la fuente vuelve a la VRAM (osd_init). En 240p x2 no cabe. */
+void ui_set_video(int lowres) {
+    g_set.lowres = lowres;
+    gpu_set_video(lowres);
+    osd_init();
+    if (lowres && g_set.view == VIEW_X2) { g_set.view = VIEW_X1; gpu_set_view(g_set.view); }
+}
+
 int ui_pause(const ws_t *ws, int vertical) {
-    enum { I_CONT, I_VIEW, I_FPS, I_SWAP, I_ROT, I_RESET, I_ROM, I_EXIT, I_N };
-    static const char *label[I_N] = { "Continuar", "Pantalla", "Mostrar FPS", "Intercambiar A/B", "Giro (vertical)",
-                                      "Reiniciar juego", "Cargar otra ROM", "Salir al menu de la consola" };
+    enum { I_CONT, I_VIDEO, I_VIEW, I_FPS, I_SWAP, I_ROT, I_RESET, I_ROM, I_EXIT, I_N };
+    static const char *label[I_N] = { "Continuar", "Modo de vídeo", "Pantalla", "Mostrar FPS", "Intercambiar A/B",
+                                      "Giro (vertical)", "Reiniciar juego", "Cargar otra ROM", "Salir al menu de la consola" };
     int sel = 0;
     pad_t p;
     ui_wait_release(ws);
@@ -244,7 +252,14 @@ int ui_pause(const ws_t *ws, int vertical) {
         int d = (k & K_RIGHT) ? 1 : (k & K_LEFT) ? -1 : (k & K_A) ? 1 : 0;
         if (d) {
             switch (sel) {
-            case I_VIEW: g_set.view = (g_set.view + VIEW_COUNT + d) % VIEW_COUNT; gpu_set_view(g_set.view); break;
+            case I_VIDEO:
+                ui_set_video(!g_set.lowres);
+                break;
+            case I_VIEW:
+                do g_set.view = (g_set.view + VIEW_COUNT + d) % VIEW_COUNT;
+                while (g_set.lowres && g_set.view == VIEW_X2);           /* en 240p x2 no cabe */
+                gpu_set_view(g_set.view);
+                break;
             case I_FPS: g_set.show_fps ^= 1; break;
             case I_SWAP: g_set.swap_ab ^= 1; break;
             case I_ROT:
@@ -263,15 +278,16 @@ int ui_pause(const ws_t *ws, int vertical) {
         if (k & K_B) break;
 
         frame_open(ws);
-        box(110, 70, 530, 410);
-        osd_text_c(320, 84, C_TITLE, "Pausa");
+        box(110, 64, 530, 416);
+        osd_text_c(320, 76, C_TITLE, "Pausa");
         for (int i = 0; i < I_N; i++) {
-            float y = 124 + i * 30;
+            float y = 112 + i * 28;
             if (i == sel) osd_rect(122, y - 3, 518, y + 25, C_SEL);
             uint32_t col = (i == I_ROT && !vertical) ? C_GREY : C_TEXT;
             osd_text(134, y, col, label[i]);
             const char *v = NULL;
             switch (i) {
+            case I_VIDEO: v = g_set.lowres ? "240p" : "480"; break;
             case I_VIEW: v = view_name[g_set.view]; break;
             case I_FPS: v = g_set.show_fps ? "Sí" : "No"; break;
             case I_SWAP: v = g_set.swap_ab ? "Sí" : "No"; break;
@@ -280,7 +296,7 @@ int ui_pause(const ws_t *ws, int vertical) {
             }
             if (v) { char b[40]; snprintf(b, sizeof b, "< %s >", v); osd_text(506 - osd_text_w(b), y, i == sel ? C_DIR : C_GREY, b); }
         }
-        osd_text_c(320, 374, C_GREY, "A: elegir   izq./der.: cambiar   B: volver");
+        osd_text_c(320, 380, C_GREY, "A: elegir   izq./der.: cambiar   B: volver");
         frame_close();
     }
     ui_wait_release(ws);

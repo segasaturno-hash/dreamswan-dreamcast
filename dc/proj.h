@@ -20,20 +20,23 @@
 
 typedef struct { int rot; float sx, sy, ox, oy; } proj_t;
 
-/* Prepara la proyeccion para una rotacion y un tamano. */
-static inline void proj_make(proj_t *p, int rot, int view) {
+/* Prepara la proyeccion para una rotacion, un tamano y una pantalla de sw x sh (640x480 o 320x240 en 240p).
+ * Si x2 no cabe (240p), se queda en x1. */
+static inline void proj_make_scr(proj_t *p, int rot, int view, float sw, float sh) {
     float w = rot == GPU_ROT_NONE ? PROJ_W : PROJ_H;        /* tamano de la imagen ya girada */
     float h = rot == GPU_ROT_NONE ? PROJ_H : PROJ_W;
     float sx, sy;
+    if (view == VIEW_X2 && (2.0f * w > sw || 2.0f * h > sh)) view = VIEW_X1;
     switch (view) {
     case VIEW_X1: sx = sy = 1.0f; break;
     case VIEW_X2: sx = sy = 2.0f; break;
-    case VIEW_FULL: sx = SCR_W / w; sy = SCR_H / h; break;
-    default: { float a = SCR_W / w, b = SCR_H / h; sx = sy = a < b ? a : b; } break;
+    case VIEW_FULL: sx = sw / w; sy = sh / h; break;
+    default: { float a = sw / w, b = sh / h; sx = sy = a < b ? a : b; } break;
     }
     p->rot = rot; p->sx = sx; p->sy = sy;
-    p->ox = (SCR_W - w * sx) * 0.5f; p->oy = (SCR_H - h * sy) * 0.5f;
+    p->ox = (sw - w * sx) * 0.5f; p->oy = (sh - h * sy) * 0.5f;
 }
+static inline void proj_make(proj_t *p, int rot, int view) { proj_make_scr(p, rot, view, SCR_W, SCR_H); }
 
 static inline void proj_apply(const proj_t *p, float x, float y, float *X, float *Y) {
     float u, v;

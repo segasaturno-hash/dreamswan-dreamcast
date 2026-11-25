@@ -9,8 +9,12 @@ typedef struct {
     int show_fps;
     int swap_ab;
     int rot_ccw;     /* juegos verticales: 0 = girar en sentido horario, 1 = antihorario */
+    int lowres;      /* 0 = 640x480, 1 = 320x240 (240p en RGB/compuesto) */
 } settings_t;
 extern settings_t g_set;
+
+/* Cambia el modo de video (reinicia la PVR y la fuente). */
+void ui_set_video(int lowres);
 
 /* Elige una ROM. bg = juego en pausa para el fondo (o NULL). Devuelve 1 con la ruta en path, 0 si se cancela
  * (B en la lista de unidades, solo si hay juego cargado). */

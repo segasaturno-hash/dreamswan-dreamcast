@@ -33,12 +33,15 @@ static pvr_poly_hdr_t hdr_flat, hdr_strip, hdr_bg[2][2][16], hdr_pt[2][2][16];  
 static int g_pt, g_pal, g_ps, g_cur = -1;
 
 /* Orientacion y tamano: toda la geometria del juego sale de vtx(), que proyecta con g_view. */
-static int g_rot = GPU_ROT_NONE, g_viewmode = VIEW_FIT;
+static int g_rot = GPU_ROT_NONE, g_viewmode = VIEW_FIT, g_lowres;
+static float g_sw = 640.0f, g_sh = 480.0f;               /* pantalla: 640x480 o 320x240 (240p) */
 static proj_t g_view;
-void gpu_set_rotation(int rot) { g_rot = rot; proj_make(&g_view, g_rot, g_viewmode); }
+static void view_update(void) { proj_make_scr(&g_view, g_rot, g_viewmode, g_sw, g_sh); }
+void gpu_set_rotation(int rot) { g_rot = rot; view_update(); }
 int gpu_rotation(void) { return g_rot; }
-void gpu_set_view(int view) { g_viewmode = view; proj_make(&g_view, g_rot, g_viewmode); }
+void gpu_set_view(int view) { g_viewmode = view; view_update(); }
 int gpu_view(void) { return g_viewmode; }
+int gpu_lowres(void) { return g_lowres; }
 
 /* ---- envio de primitivas ---- */
 #ifdef KOS_STUB_H
@@ -91,7 +94,7 @@ void gpu_init(void) {
     pvr_init(&p);
     PVR_SET(PVR_PT_ALPHA_REF, 0x80);               /* alpha de la paleta: 0x00 (transparente) / 0xFF (opaco) */
     pvr_set_pal_format(PVR_PAL_ARGB4444);
-    proj_make(&g_view, g_rot, g_viewmode);
+    view_update();
 
     atlas_vram[0] = pvr_mem_malloc(32768);
     atlas_vram[1] = pvr_mem_malloc(32768);
@@ -118,7 +121,27 @@ void gpu_init(void) {
                      256, 256, strip_vram, PVR_FILTER_NEAREST);
     set_state(&c);
     pvr_poly_compile(&hdr_strip, &c);
+
+    /* Tras un cambio de modo de video la VRAM y la paleta empiezan de cero: se resube lo que ya habia. */
+    pvr_txr_load(atlas_shadow[0], atlas_vram[0], sizeof atlas_shadow[0]);
+    pvr_txr_load(atlas_shadow[1], atlas_vram[1], sizeof atlas_shadow[1]);
+    if (pal_valid) for (int i = 0; i < 512; i++) pvr_set_pal_entry(i, last_pal[i]);
+    if (palB_valid) for (int i = 0; i < 512; i++) pvr_set_pal_entry(512 + i, last_palB[i]);
 }
+
+#ifndef KOS_STUB_H
+/* Cambia entre 640x480 (por el cable: 480i en RGB/compuesto, 480p en VGA) y 320x240 (240p a 60 Hz en RGB/compuesto;
+ * en VGA, lineas dobladas). La PVR se reinicia: hay que volver a crear lo que vive en VRAM (dc/osd.c tambien). */
+void gpu_set_video(int lowres) {
+    if (lowres == g_lowres) return;
+    pvr_wait_render_done();
+    gpu_shutdown();
+    vid_set_mode(lowres ? DM_320x240 : DM_640x480, PM_RGB565);
+    g_lowres = lowres;
+    g_sw = lowres ? 320.0f : 640.0f; g_sh = lowres ? 240.0f : 480.0f;
+    gpu_init();
+}
+#endif
 
 void gpu_shutdown(void) {
     pvr_mem_free(atlas_vram[0]);
