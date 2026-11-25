@@ -35,9 +35,32 @@ Optimizaciones del nucleo (todas con regresion identica bit a bit salvo el canal
 
 MEDIDAS Flycast (Makaimura): intro/titulo 75 FPS, 60 img, CPU ~43 %. Juego con parallax: CPU emulada ~9 ms/frame,
 escena ~1,6 ms, sonido ~0,8 ms -> CPU 90-100 %, 75 FPS emulados pero 35-55 img.
-OJO CALIBRACION: 10 M vueltas de "dt; bf" tardan 50 ms en Flycast y 100-200 ms en una SH4 real: FLYCAST ES 2-4x OPTIMISTA.
-En consola real lo esperable es que el juego no llegue a velocidad completa en las zonas pesadas. Siguiente paso grande:
-nucleo de CPU mucho mas rapido (flags perezosos + registros en locales, o recompilador V30->SH4).
+CALIBRACION (corregida): Flycast cobra ~1 ciclo por instruccion de SH4 (carga+add+dt+bf = 4 ciclos; 4 add+dt+bf = 5);
+solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. Es decir, en Flycast tiempo ~ numero de
+instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
+sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
+
+## 2026-11-25 (2): nucleo mas rapido (commit 998c94a), todo con hashes identicos y 23.636 vectores OK
+Herramientas: `dc/bench.c` (EXTRA="-DWSDC_BENCH [-DWS_DCPROF] [-DWS_PROFILE]"): en la Dreamcast ejecuta /rd/game.ws 3000
+frames con los botones de tests/regress.c, saca tiempos por tramos y LOS MISMOS HASHES que el PC (1868f007 / 6d4170bc: la
+SH4 da lo mismo que el PC). Con WS_PROFILE ademas un microbanco por instruccion (ns/instr; /5 = instrucciones SH4).
+`-DWSDC_REPLAY`: la aplicacion real con esos botones por frame emulado (medidas repetibles del juego con parallax).
+Cambios (scripts reproducibles en tools/nucleo-rapido/: cpu_local.py, no_r8p.py, reapply.py, en ese orden sobre 6a26b13):
+- Estado de CPU en `cpu_t` copiado a una variable local por linea (`cpu_line`); r8p -> get8/set8 e idle_check sin
+  memcmp, para que nada tome la direccion del estado local. (Por si solo no gano: es la base de lo demas.)
+- IRQ/HLT/ciclos de GDMA solo se miran tras OUT, STI, POPF, IRET y HLT (`c->chk`): -14 %.
+- ALU con operacion y ancho constantes (ALU_CASES, ALU_DYN), Jcc por condicion (JCC), desplazamientos con operacion
+  constante, lecturas/escrituras de 16 bits con un solo calculo de direccion, idle_check en dos fases.
+- Probado y DESCARTADO: puntero directo a los bytes de la instruccion (fetch_setup): empeoraba todo (coste fijo por
+  instruccion + peor reparto de registros en la funcion gigante).
+Resultado banco (tramo con parallax, limite 32 bandas): CPU emulada 9,9 -> 7,2 ms/frame (1,37x). Total 27,8 -> 24,4 s.
+Aplicacion real (REPLAY, zona pesada): antes CPU 9-10 ms, 25-47 img, algun hueco de audio; ahora CPU 6,3-7,4 ms,
+44-60 img, 0 huecos; en el pico sigue al 98-99 % en Flycast.
+Microbanco (ns/instr en Flycast, incluye ~100 ns de coste por linea repartido): nop 398, mov r,r 637, mov r,[m] 983,
+add r,imm 924, cmp [m],imm 1086, jz 610, push/pop 537, lodsw 1035, shl 1014.
+Lo que queda para ir mucho mas rapido (2-3x) ya no es retocar el interprete: decodificacion cacheada por bloques
+(no volver a leer/decodificar opcode y modrm) o un recompilador V30->SH4. La escena (~4 ms por imagen con ~47 bandas
+de parallax) es ahora el segundo coste: cada banda fina repite filas de tiles.
 Pendiente tambien: guardar EEPROM/SRAM en la VMU, ajustes en la VMU, limite de 32 sprites/linea, Hyper Voice, puerto 0x94,
 CDI para CD-R, probar en consola real.
 
