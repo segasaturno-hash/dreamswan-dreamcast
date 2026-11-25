@@ -239,6 +239,7 @@ int main(int argc, char **argv) {
     gpu_init();                    /* inicia la PVR con sus parametros propios (no llamar a pvr_init_defaults) */
     gpu_set_view(g_set.view);
     osd_init();
+    if (g_set.lowres) { g_set.lowres = 0; ui_set_video(1); }   /* KOS arranca en 640x480: pasar a 240p */
     audio_init();
     char path[256];
     for (;;) {
