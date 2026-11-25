@@ -3,6 +3,44 @@
 Lee esto primero al retomar. Trabajar UN paso cada vez, guardar, y esperar "sigue".
 NO volver a empezar: comprobar este fichero y `make pc-test` antes de tocar nada.
 
+## 2026-11-25: COMPILADO EN KOS 2.2.2 Y JUGABLE EN FLYCAST (lo de abajo, "sin probar", queda superado)
+Compilar: `source ~/dc/kos/environ.sh; make` (o `make ROMDISK=rom.ws` para un .elf con la ROM dentro).
+Disco: `./make-disc.sh carpeta_roms salida [TITULO]` -> GDI (GDEMU/Flycast) con las ROMs en la raiz de /cd.
+Pruebas: `make pc-test`, `make pc-gpu ROM=rom.ws`, regresion `tests/regress.c` (hash de video/audio/registros con una
+ROM real y botones fijos; con Makaimura: software 5688f41a, escena 1868f007; audio 6d4170bc desde el cambio de voz).
+EXTRA="-DWSDC_AUTOTEST" pulsa botones solo (para Flycast); EXTRA="-DWS_DCPROF" saca tiempos por la consola serie.
+
+Frontend nuevo (dc/):
+- `ui.c`: explorador de ROMs (/cd, /rd, /pc, /sd; .ws/.wsc; carpetas; nombres largos por Rock Ridge) y menu de pausa
+  (L+R+START): Pantalla Ajustada/Original x1/x2/Completa, Mostrar FPS, Intercambiar A/B, Giro vertical, Reiniciar,
+  Cargar otra ROM, Salir. Ajustes solo en RAM (no se guardan en la VMU).
+- `osd.c`: texto con la fuente de la BIOS (ISO-8859-1, con acentos) en una textura; lista TR. FPS: "75.7 FPS 59 img CPU 43%".
+- `audio.c`: 24 kHz (la WS mezcla a 24 kHz), bloques de 1024 tramas, cebado y control de ritmo +-0,5 % (DRC). El petardeo
+  era el anillo vacio en cada peticion de KOS (bloques de 4096 con ceros dentro) + CPU sin margen. Ahora 0 huecos en Flycast
+  salvo en la zona mas pesada cuando la CPU llega al 100 %.
+- `input.c`: horizontal cruceta=X, stick=Y, L+cruceta=Y, A/Y=A, B/X=B; vertical cruceta=Y girada con la pantalla,
+  stick/botones frontales=X, L=B, R=A (sentido de giro SIN verificar con un juego vertical real).
+- `gpu.c`: Direct Rendering (store queues), vistas (proj.h: proj_make/proj_apply), lista TR, gpu_wait_render aparte.
+- `cdrom_hd.c`: TOC de alta densidad para GDI (del port de BennuGD2). Carga de ROM con fs_read en bloques de 256 KB a bufer
+  alineado: 2 MB en ~1 s desde el GDI (con fread eran ~20 s). ROM sin copia doble (`ws_load_rom_owned`).
+
+Optimizaciones del nucleo (todas con regresion identica bit a bit salvo el canal de voz):
+- Bucle de espera EXACTO (`idle_check`): en saltos hacia atras, si el estado se repite sin efectos (escrituras, IN/OUT, IRQ)
+  se descuentan las vueltas enteras que caben en la linea. Makaimura: 12053 -> 5621 instr/frame.
+- `always_inline` en el camino caliente de la CPU, prefijos por tabla, paridad por tabla (en SH4 era una llamada), campos
+  calientes al principio del struct, -fbuiltin (KOS compila con -fno-builtin).
+- Bandas de escena que solo cambian el scroll comparten la copia de mapas/OAM (`bsnap.ref`); limite de bandas 64 en main
+  (Makaimura en juego: ~47 bandas por parallax; con 32 caia ~60 lineas/frame al render por software).
+- Canal de voz: muestra de 8 bits completa (antes solo el nibble alto). Puerto 0x94 (volumen de voz) sigue sin emular.
+
+MEDIDAS Flycast (Makaimura): intro/titulo 75 FPS, 60 img, CPU ~43 %. Juego con parallax: CPU emulada ~9 ms/frame,
+escena ~1,6 ms, sonido ~0,8 ms -> CPU 90-100 %, 75 FPS emulados pero 35-55 img.
+OJO CALIBRACION: 10 M vueltas de "dt; bf" tardan 50 ms en Flycast y 100-200 ms en una SH4 real: FLYCAST ES 2-4x OPTIMISTA.
+En consola real lo esperable es que el juego no llegue a velocidad completa en las zonas pesadas. Siguiente paso grande:
+nucleo de CPU mucho mas rapido (flags perezosos + registros en locales, o recompilador V30->SH4).
+Pendiente tambien: guardar EEPROM/SRAM en la VMU, ajustes en la VMU, limite de 32 sprites/linea, Hyper Voice, puerto 0x94,
+CDI para CD-R, probar en consola real.
+
 ## Hecho (verificado con `make pc-test`: todo en verde)
 - `core/ws.c`, `core/ws.h`: núcleo C portable (CPU V30MZ, bus/bancos, IRQ, timers, vídeo mono+color, audio 4 canales).
 - `tests/`: 23.636 vectores de CPU (gen_vectors.py), tests de núcleo, audio y vídeo color. ~77x tiempo real en PC (`make pc-bench`).

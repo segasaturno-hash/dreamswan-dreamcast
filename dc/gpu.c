@@ -125,9 +125,11 @@ void gpu_shutdown(void) {
 /* Tras cargar otra ROM: la paleta y el atlas se vuelven a subir enteros (el nucleo marca all_dirty). */
 void gpu_reset(void) { pal_valid = 0; }
 
+/* No tocar texturas/paleta mientras la PVR dibuja el frame anterior: llamar antes de gpu_upload. */
+void gpu_wait_render(void) { pvr_wait_render_done(); }
+
 void gpu_upload(const ws_t *w) {
     const ws_scene_t *sc = ws_scene(w);
-    pvr_wait_render_done();                         /* no tocar texturas/paleta mientras la PVR dibuja el frame anterior */
 
     if (sc->all_dirty) {
         for (int t = 0; t < 1024; t++) ws_tile_encode_pvr4(w, t, atlas_shadow[0] + ws_tile_pvr_offset(t));

@@ -6,7 +6,9 @@
 
 void gpu_init(void);
 void gpu_reset(void);          /* tras cargar otra ROM: fuerza a resubir la paleta */
-/* Sube tiles sucios, paleta y la franja de respaldo por software (espera a que la PVR acabe el frame anterior). */
+/* Espera a que la PVR acabe el frame anterior (antes de gpu_upload). */
+void gpu_wait_render(void);
+/* Sube tiles sucios, paleta y la franja de respaldo por software. */
 void gpu_upload(const ws_t *w);
 /* Frame en partes: begin (espera al TA y abre la escena), game (listas OP y PT con la escena del nucleo),
  * tr (abre la lista translucida para texto/menus: usar gpu_emit_*), end (cierra la escena). */

@@ -1,0 +1,29 @@
+/* wsdc - menus: explorador de ROMs, menu de pausa y mensajes. */
+#ifndef WSDC_UI_H
+#define WSDC_UI_H
+#include <stddef.h>
+#include "../core/ws.h"
+
+typedef struct {
+    int view;        /* VIEW_* (proj.h) */
+    int show_fps;
+    int swap_ab;
+    int rot_ccw;     /* juegos verticales: 0 = girar en sentido horario, 1 = antihorario */
+} settings_t;
+extern settings_t g_set;
+
+/* Elige una ROM. bg = juego en pausa para el fondo (o NULL). Devuelve 1 con la ruta en path, 0 si se cancela
+ * (B en la lista de unidades, solo si hay juego cargado). */
+int ui_browser(char *path, size_t n, const ws_t *bg);
+
+enum { PM_CONTINUE, PM_RESET, PM_BROWSER, PM_EXIT };
+int ui_pause(const ws_t *ws, int vertical);
+
+/* Mensaje en una caja. wait = esperar A/START/B. bg como arriba. */
+void ui_message(const char *title, const char *msg, int wait, const ws_t *bg);
+/* Pantalla de carga con barra (0..1000). */
+void ui_loading(const char *name, int permil);
+
+/* Espera a que se suelten todos los botones (para que el boton que cierra un menu no llegue al juego). */
+void ui_wait_release(const ws_t *bg);
+#endif

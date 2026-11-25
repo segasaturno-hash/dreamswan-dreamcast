@@ -9,9 +9,34 @@
  *   que en la consola es "arriba" (Y1) queda a la izquierda. Por eso arriba en la cruceta = Y2, derecha = Y3, etc.
  * L + R + START abre el menu (en vertical L y R son B y A, pero los tres a la vez no se usan jugando). */
 #include <kos.h>
+#include <string.h>
 #include "input.h"
 #include "../core/ws.h"
 #include "proj.h"
+
+#ifdef WSDC_AUTOTEST
+/* Prueba automatica en Flycast (sin nadie al mando): botones por tiempo desde el arranque. */
+static void autotest(pad_t *p) {
+    uint32_t t = (uint32_t)timer_ms_gettime64();
+    static const struct { uint32_t t0, t1, b; int lt, rt; } s[] = {
+        { 2500, 2600, CONT_DPAD_DOWN, 0, 0 },          /* explorador: ".." -> game.ws */
+        { 3000, 3100, CONT_A, 0, 0 },                  /* abrir */
+        { 9000, 9100, CONT_START, 0, 0 }, { 13000, 13100, CONT_START, 0, 0 },
+        { 17000, 17100, CONT_START, 0, 0 }, { 21000, 21100, CONT_START, 0, 0 },
+        { 22000, 25800, CONT_DPAD_RIGHT, 0, 0 },
+        { 26000, 26300, CONT_START, 255, 255 },        /* menu de pausa */
+        { 27000, 27100, CONT_DPAD_DOWN, 0, 0 },        /* -> Pantalla */
+        { 27600, 27700, CONT_DPAD_RIGHT, 0, 0 },       /* Original x1 */
+        { 28200, 28300, CONT_DPAD_RIGHT, 0, 0 },       /* Original x2 */
+        { 29500, 29600, CONT_B, 0, 0 },                /* volver */
+        { 30500, 40000, CONT_DPAD_RIGHT, 0, 0 },
+    };
+    for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++)
+        if (t >= s[i].t0 && t < s[i].t1) { p->held |= s[i].b; if (s[i].lt) p->ltrig = s[i].lt; if (s[i].rt) p->rtrig = s[i].rt; }
+    if (t > 22000 && (t / 300) % 3 == 0) p->held |= CONT_A;   /* saltar/atacar de vez en cuando */
+    if (t > 22000 && (t / 450) % 4 == 1) p->held |= CONT_X;
+}
+#endif
 
 void input_read(pad_t *p) {
     memset(p, 0, sizeof *p);
@@ -23,6 +48,9 @@ void input_read(pad_t *p) {
     p->held = st->buttons;
     p->ltrig = st->ltrig; p->rtrig = st->rtrig;
     p->joyx = st->joyx; p->joyy = st->joyy;
+#ifdef WSDC_AUTOTEST
+    autotest(p);
+#endif
 }
 
 /* direcciones 0..3 = arriba, derecha, abajo, izquierda -> bit del grupo (1<<d) */

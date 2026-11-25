@@ -99,7 +99,13 @@ struct ws {
     struct bsnap {                /* copia de mapas/OAM/scroll al abrir cada banda (los quads se generan al cerrarla) */
         uint8_t bg[2048], fg[2048], oam[512];
         uint8_t scx[2], scy[2], first, count;
+        /* Las bandas que solo cambian el scroll (parallax) no copian los mapas: apuntan a la copia de una banda
+         * anterior mientras esas paginas no se escriban. ref = banda que tiene la copia (-1 = capa sin copia),
+         * base = direccion en IRAM de lo copiado. */
+        int16_t ref[3];
+        uint16_t base[3];
     } bsnap[WS_SCENE_MAX_BANDS];
+    uint8_t mdirty;               /* capas cuyo mapa/OAM se ha escrito desde la ultima banda (bit0 BG, bit1 FG, bit2 OAM) */
     uint16_t pcache12[256];
     uint16_t pcache[256];
     uint8_t pshadow[512];
@@ -1102,9 +1108,26 @@ static int band_open(ws_t *w, int l) {
         b->sprwin = (d & 8) ? 1 : 0;
         for (int i = 0; i < 4; i++) { b->fgw[i] = w->io[0x08 + i]; b->sprw[i] = w->io[0x0C + i]; }
     }
-    if (b->layers & 1) memcpy(s->bg, w->iram + (((w->io[0x07] & 0x0F) << 11) & 0xF800), 2048);
-    if (b->layers & 2) memcpy(s->fg, w->iram + ((((w->io[0x07] >> 4) & 0x0F) << 11) & 0xF800), 2048);
-    if (b->layers & 4) memcpy(s->oam, w->iram + ((w->io[0x04] & 0x3F) << 9), 512);
+    {
+        static const uint16_t sz[3] = { 2048, 2048, 512 };
+        uint16_t base[3] = { (uint16_t)(((w->io[0x07] & 0x0F) << 11) & 0xF800),
+                             (uint16_t)((((w->io[0x07] >> 4) & 0x0F) << 11) & 0xF800),
+                             (uint16_t)((w->io[0x04] & 0x3F) << 9) };
+        uint8_t *dst[3] = { s->bg, s->fg, s->oam };
+        const struct bsnap *prev = sc->nbands ? &w->bsnap[sc->nbands - 1] : NULL;
+        for (int k = 0; k < 3; k++) {
+            s->ref[k] = -1;
+            if (!(b->layers & (1 << k))) continue;
+            if (prev && prev->ref[k] >= 0 && prev->base[k] == base[k] && !(w->mdirty & (1 << k))) {
+                s->ref[k] = prev->ref[k];             /* mismo contenido que la banda anterior: se comparte */
+            } else {
+                memcpy(dst[k], w->iram + base[k], sz[k]);
+                s->ref[k] = (int16_t)sc->nbands;
+            }
+            s->base[k] = base[k];
+        }
+        w->mdirty = 0;
+    }
     s->scx[0] = w->io[0x10]; s->scy[0] = w->io[0x11]; s->scx[1] = w->io[0x12]; s->scy[1] = w->io[0x13];
     s->first = w->io[0x05] & 127; s->count = w->io[0x06] > 128 ? 128 : w->io[0x06];
     sc->nbands++;
@@ -1121,14 +1144,15 @@ static void band_finalize(ws_t *w, int bi) {
     ws_quad_t tmp[640];
     for (int fg = 0; fg < 2; fg++) {
         if (!(b->layers & (1 << fg))) continue;
-        int n = gen_layer(w, fg ? s->fg : s->bg, s->scx[fg], s->scy[fg], fg, y0, y1, tmp, bi);
+        const struct bsnap *src = &w->bsnap[s->ref[fg]];
+        int n = gen_layer(w, fg ? src->fg : src->bg, s->scx[fg], s->scy[fg], fg, y0, y1, tmp, bi);
         bucket(sc->quads, fg ? b->fg_first : b->bg_first, tmp, n, sc->nquads);
         sc->nquads += n;
     }
     b->spr_first = (uint16_t)sc->nspr;
     if (b->layers & 4) {
         for (int i = s->count - 1; i >= 0; i--) {
-            const uint8_t *sp = s->oam + ((s->first + i) & 127) * 4;
+            const uint8_t *sp = w->bsnap[s->ref[2]].oam + ((s->first + i) & 127) * 4;
             int sy = sp[2], sx = sp[3];
             if ((sy >= 144 && sy <= 248) || (sx >= 224 && sx <= 248)) continue;    /* fuera de pantalla */
             int ty = sy >= 249 ? sy - 256 : sy;
@@ -1164,8 +1188,11 @@ static int map_dirty(ws_t *w) {
         else if (k == 1 && (d & 2)) { p = (((w->io[0x07] >> 4) & 0x0F) << 11) >> 8; n = 8; }
         else if (k == 2 && (d & 4)) { p = ((w->io[0x04] & 0x3F) << 9) >> 8; n = 2; }
         else continue;
-        for (int i = 0; i < n; i++) { dirty |= w->dpage[p + i] & 2; w->dpage[p + i] &= ~2; }
+        int dk = 0;
+        for (int i = 0; i < n; i++) { dk |= w->dpage[p + i] & 2; w->dpage[p + i] &= ~2; }
+        if (dk) dirty |= 1 << k;
     }
+    w->mdirty |= (uint8_t)dirty;
     return dirty;
 }
 
@@ -1179,6 +1206,7 @@ static void scene_line(ws_t *w, int l) {
         scene_pal(w);
         sig_changed(w);
         map_dirty(w);
+        w->mdirty = 7;                              /* la primera banda del frame siempre copia */
         if (band_open(w, 0)) fallback = 1;
     } else if ((mf = tiles_midframe(w)) < 0) {
         fallback = 1; why = 2;                      /* tile reescrito dos veces en el frame, o cambio de modo de tiles */
@@ -1254,15 +1282,36 @@ void ws_destroy(ws_t *w) {
     free(w);
 }
 
+size_t ws_rom_alloc_size(size_t size) {
+    size_t p = 0x10000;
+    while (p < size) p <<= 1;
+    return p;
+}
+
+static void rom_setup(ws_t *w, uint32_t p);
+
 int ws_load_rom(ws_t *w, const uint8_t *rom, size_t size) {
     if (size < 0x10000) return -1;
-    uint32_t p = 0x10000;
-    while (p < size) p <<= 1;
+    uint32_t p = (uint32_t)ws_rom_alloc_size(size);
+    uint8_t *m = malloc(p);
+    if (!m) return -1;
+    memset(m, 0xFF, p - size);
+    memcpy(m + (p - size), rom, size);
     free(w->rom);
-    w->rom = malloc(p);
-    if (!w->rom) return -1;
-    memset(w->rom, 0xFF, p - size);
-    memcpy(w->rom + (p - size), rom, size);
+    w->rom = m;
+    rom_setup(w, p);
+    return 0;
+}
+
+int ws_load_rom_owned(ws_t *w, uint8_t *buf, size_t alloc_size) {
+    if (alloc_size < 0x10000 || (alloc_size & (alloc_size - 1))) return -1;
+    free(w->rom);
+    w->rom = buf;
+    rom_setup(w, (uint32_t)alloc_size);
+    return 0;
+}
+
+static void rom_setup(ws_t *w, uint32_t p) {
     w->rom_banks = p >> 16;
     const uint8_t *foot = w->rom + p - 16;
     w->color = foot[7] & 1;
@@ -1283,8 +1332,10 @@ int ws_load_rom(ws_t *w, const uint8_t *rom, size_t size) {
     }
     memset(w->ceep, 0xFF, sizeof w->ceep);
     memset(w->ieep, 0xFF, sizeof w->ieep);
+    memset(w->sram, 0, sizeof w->sram);
+    /* por si el mismo ws_t ya tenia otra ROM: cache de tiles/paleta y audio desde cero */
+    w->tinit = 0; w->scene.all_dirty = 1; w->pvalid = 0; w->a_r = w->a_w;
     ws_reset(w);
-    return 0;
 }
 
 void ws_reset(ws_t *w) {

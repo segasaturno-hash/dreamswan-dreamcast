@@ -44,17 +44,35 @@ int main(int argc, char **argv) {
     ws_t *w = ws_create();
     if (ws_load_rom(w, rom, n)) { fprintf(stderr, "ROM no valida\n"); return 1; }
     ws_set_scene_mode(w, scene);
+    if (getenv("BANDS")) ws_set_scene_band_limit(w, atoi(getenv("BANDS")));
     static int16_t ab[8192 * 2];
     uint32_t hv = 2166136261u, ha = 2166136261u;
     struct timespec a, b;
     clock_gettime(CLOCK_MONOTONIC, &a);
     for (int i = 0; i < frames; i++) {
+#ifdef WS_OPHIST
+        if (getenv("OPHIST_FROM") && i == atoi(getenv("OPHIST_FROM"))) memset(ws_ophist, 0, sizeof ws_ophist);
+#endif
         ws_set_input(w, script(i));
         ws_run_frame(w);
         int got = ws_audio_read(w, ab, 8192);
         ha = fnv(ha, ab, (size_t)got * 4);
         if (!scene) hv = fnv(hv, ws_video(w), WS_STRIDE * WS_H * 2);
-        else { const ws_scene_t *sc = ws_scene(w); hv = fnv(hv, &sc->nquads, sizeof sc->nquads); hv = fnv(hv, sc->quads, sc->nquads * sizeof sc->quads[0]); }
+        else {
+            const ws_scene_t *sc = ws_scene(w); hv = fnv(hv, &sc->nquads, sizeof sc->nquads); hv = fnv(hv, sc->quads, sc->nquads * sizeof sc->quads[0]);
+            if (getenv("SCENESTAT")) {
+                static long nb, nq, nsw, swl, why[4], nf, mq;
+                nb += sc->nbands; nq += sc->nquads; nf++;
+                long q = sc->nquads + sc->nspr; if (q > mq) { mq = q; }
+                if (i == frames - 1) printf("  max quads+sprites/frame: %ld\n", mq);
+                if (sc->sw_from < WS_H) { nsw++; swl += WS_H - sc->sw_from; why[sc->sw_reason & 3]++; }
+                if ((i + 1) % 100 == 0) {
+                    printf("  %4d-%4d: bandas %.1f quads %.0f respaldo %ld frames (%.0f lineas/f) motivos tiles %ld paleta %ld bandas %ld\n",
+                           i - 98, i + 1, (double)nb / nf, (double)nq / nf, nsw, nsw ? (double)swl / nsw : 0.0, why[2], why[3], why[1]);
+                    nb = nq = nsw = swl = nf = 0; memset(why, 0, sizeof why);
+                }
+            }
+        }
         if ((i + 1) % 500 == 0) printf("frame %5d  video %08x  audio %08x\n", i + 1, hv, ha);
 #ifdef WS_PROFILE
         if (getenv("PERFRAME") && (i + 1) % 100 == 0) {

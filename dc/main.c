@@ -1,171 +1,219 @@
 /* wsdc - frontend Dreamcast (KallistiOS + PVR).
  * Render por hardware: el nucleo describe cada frame como una escena (quads de tiles y sprites) y dc/gpu.c la
  * envia a la PVR con un atlas de tiles 4bpp en VRAM. El framebuffer por software solo se usa de respaldo.
- * Orden por frame (ver ws.h): ws_run_visible -> gpu_upload -> gpu_draw -> ws_run_vblank, asi la PVR dibuja
- * mientras se emula el vblank. */
+ * Orden por frame: ws_run_visible -> gpu_upload -> envio de la escena -> ws_run_vblank, asi la PVR dibuja
+ * mientras se emula el vblank.
+ * Flujo: explorador de ROMs (dc/ui.c) -> juego; L+R+START abre el menu de pausa. */
 #include <kos.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <malloc.h>
 #include "../core/ws.h"
 #include "gpu.h"
+#include "osd.h"
+#include "audio.h"
+#include "input.h"
+#include "ui.h"
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
 #ifdef WSDC_ROMDISK
 extern uint8 romdisk[];
 KOS_INIT_ROMDISK(romdisk);
-#define ROM_PATH "/rd/game.ws"
 #endif
 
-#ifndef ROM_PATH
-#define ROM_PATH "/cd/game.ws"
+#ifdef WS_DCPROF
+uint64_t ws_prof_ns(void) { return timer_ns_gettime64(); }
+extern uint64_t ws_prof_acc[4];
 #endif
-
-/* Mando -> botones de WonderSwan. En juegos horizontales la cruceta es el grupo X y con L pulsado pasa al grupo Y;
- * en juegos verticales es al reves (los juegos verticales usan el grupo Y como cruceta). */
-static uint16_t read_input(int vertical) {
-    maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
-    if (!dev) return 0;
-    cont_state_t *st = (cont_state_t *)maple_dev_status(dev);
-    if (!st) return 0;
-    uint32_t b = st->buttons;
-    uint16_t k = 0;
-    int yg = (st->ltrig > 128) != (vertical != 0);
-    if (b & CONT_DPAD_UP)    k |= yg ? WS_Y1 : WS_X1;
-    if (b & CONT_DPAD_RIGHT) k |= yg ? WS_Y2 : WS_X2;
-    if (b & CONT_DPAD_DOWN)  k |= yg ? WS_Y3 : WS_X3;
-    if (b & CONT_DPAD_LEFT)  k |= yg ? WS_Y4 : WS_X4;
-    if (b & CONT_A) k |= WS_A;
-    if (b & CONT_B) k |= WS_B;
-    if (b & CONT_START) k |= WS_START;
-    return k;
-}
-
-/* Flanco de subida de X: en juegos verticales invierte el sentido del giro (el sentido correcto no esta verificado). */
-static int x_pressed_edge(void) {
-    static int prev;
-    maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
-    cont_state_t *st = dev ? (cont_state_t *)maple_dev_status(dev) : NULL;
-    int now = st && (st->buttons & CONT_X);
-    int edge = now && !prev;
-    prev = now;
-    return edge;
-}
-
-/* ---- Audio: stream de la AICA alimentado desde el anillo del nucleo (44100 Hz, estereo, PCM16) ----
- * OJO: el callback de KOS pide y devuelve BYTES (snd_stream_fill), no muestras, con estereo intercalado.
- * Siempre se devuelve el tamano pedido (relleno con ceros si el anillo se vacia) para que el stream no se desfase.
- * Se sondea desde el bucle principal (sin hilos): el anillo del nucleo no es seguro entre hilos. */
-#define AUDIO_RATE   44100
-#define AUDIO_BUF    (16 << 10)                        /* bytes del stream: ~93 ms de colchon */
-#define AUDIO_FRAMES (AUDIO_BUF / 4)
 
 static ws_t *g_ws;
-static int g_under;
-uint64_t ws_prof_ns(void) { return timer_ns_gettime64(); }
-static snd_stream_hnd_t g_snd = SND_STREAM_INVALID;
-static int16_t g_abuf[AUDIO_FRAMES * 2] __attribute__((aligned(32)));
 
-static void *audio_cb(snd_stream_hnd_t hnd, int req_bytes, int *got_bytes) {
-    (void)hnd;
-    int frames = req_bytes / 4;
-    if (frames > AUDIO_FRAMES) frames = AUDIO_FRAMES;
-    int got = ws_audio_read(g_ws, g_abuf, frames);
-    if (got < frames) g_under += frames - got;
-    if (got < frames) memset(g_abuf + got * 2, 0, (size_t)(frames - got) * 4);
-    *got_bytes = frames * 4;
-    return g_abuf;
+/* ------------------------------------------------------------------ carga de ROM */
+
+static const char *base_name(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
+
+static void apply_orientation(void) {
+    int vertical = g_ws && ws_is_vertical(g_ws);
+    gpu_set_rotation(!vertical ? GPU_ROT_NONE : g_set.rot_ccw ? GPU_ROT_CCW : GPU_ROT_CW);
 }
 
-static void audio_init(ws_t *ws) {
-    g_ws = ws;
-    ws_audio_set_rate(ws, AUDIO_RATE);
-    if (snd_stream_init() < 0) { printf("wsdc: sin audio (snd_stream_init)\n"); return; }
-    g_snd = snd_stream_alloc(audio_cb, AUDIO_BUF);
-    if (g_snd == SND_STREAM_INVALID) { printf("wsdc: sin audio (snd_stream_alloc)\n"); return; }
-    snd_stream_start(g_snd, AUDIO_RATE, 1);
+/* Lee la ROM directamente en el bufer que se queda el nucleo (sin segunda copia) y con barra de progreso. */
+static int load_rom(const char *path) {
+    const char *nm = base_name(path);
+    audio_attach(NULL);
+    for (int i = 0; i < 8; i++) ui_loading(nm, 0);            /* da tiempo a que la AICA suene en silencio */
+    /* fs_read de KOS directo (no stdio): fread pasa por un bufer de 1 KB y el disco acaba leyendose sector a sector */
+    file_t f = fs_open(path, O_RDONLY);
+    if (f == FILEHND_INVALID) { ui_message("Error", "No se puede abrir el fichero", 1, NULL); return 0; }
+    long n = (long)fs_total(f);
+    if (n < 0x10000 || n > (16 << 20)) { fs_close(f); ui_message("Error", "No parece una ROM de WonderSwan", 1, NULL); return 0; }
+    size_t cap = ws_rom_alloc_size((size_t)n);
+    /* el nucleo anterior suelta su ROM antes: con ROMs grandes no caben dos a la vez */
+    if (g_ws) { ws_destroy(g_ws); g_ws = NULL; }
+    uint8_t *buf = memalign(32, cap);   /* alineado: KOS solo lee varios sectores de golpe a bufer alineado a 32 */
+    if (!buf) { fs_close(f); ui_message("Error", "No hay memoria para la ROM", 1, NULL); return 0; }
+    memset(buf, 0xFF, cap - (size_t)n);
+    uint8_t *dst = buf + (cap - (size_t)n);
+    long done = 0;
+    uint64_t t0 = timer_ms_gettime64();
+    while (done < n) {
+        long chunk = n - done > 262144 ? 262144 : n - done;
+        ssize_t r = fs_read(f, dst + done, (size_t)chunk);
+        if (r <= 0) break;
+        done += r;
+        ui_loading(nm, (int)(done * 1000 / n));
+    }
+    fs_close(f);
+    printf("wsdc: leidos %ld KB en %llu ms\n", done >> 10, (unsigned long long)(timer_ms_gettime64() - t0));
+    if (done != n) { free(buf); ui_message("Error", "Lectura incompleta", 1, NULL); return 0; }
+    g_ws = ws_create();
+    if (!g_ws || ws_load_rom_owned(g_ws, buf, cap)) {
+        free(buf); ws_destroy(g_ws); g_ws = NULL;
+        ui_message("Error", "ROM no valida o sin memoria", 1, NULL);
+        return 0;
+    }
+    ws_set_scene_mode(g_ws, 1);
+    ws_set_scene_band_limit(g_ws, 64);   /* parallax por lineas: ~47 bandas en Makaimura; con 32 caia a software */
+    gpu_reset();
+    apply_orientation();
+    audio_attach(g_ws);
+    printf("wsdc: %s (%ld KB, %s, %s)\n", nm, n >> 10, ws_is_color(g_ws) ? "color" : "mono",
+           ws_is_vertical(g_ws) ? "vertical" : "horizontal");
+    return 1;
 }
 
-static inline void audio_poll(void) { if (g_snd != SND_STREAM_INVALID) snd_stream_poll(g_snd); }
+/* ------------------------------------------------------------------ juego */
 
-static void audio_shutdown(void) {
-    if (g_snd != SND_STREAM_INVALID) { snd_stream_stop(g_snd); snd_stream_destroy(g_snd); }
-    snd_stream_shutdown();
+typedef struct {
+    uint64_t t0, wait;          /* inicio del periodo y tiempo esperando a la PVR */
+    int emu, vid, under;
+    char line[64];
+} stats_t;
+static stats_t st;
+
+static void draw_osd(void) {
+    if (!g_set.show_fps) return;
+    int w = osd_text_w(st.line);
+    osd_rect(8, 6, 8 + w + 12, 6 + OSD_CH + 4, 0x90000000);
+    osd_text(14, 8, 0xFFFFFF60, st.line);
 }
 
-static int quit_requested(void) {
-    maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
-    cont_state_t *st = dev ? (cont_state_t *)maple_dev_status(dev) : NULL;
-    uint32_t all = CONT_A | CONT_B | CONT_X | CONT_Y | CONT_START;
-    return st && (st->buttons & all) == all;
+static void stats_tick(uint64_t now) {
+    uint64_t dt = now - st.t0;
+    if (dt < 1000000) return;
+    int emu10 = (int)((uint64_t)st.emu * 10000000ull / dt);
+    int cpu = 100 - (int)(st.wait * 100 / dt);
+    if (cpu < 0) cpu = 0;
+    st.under += audio_underruns();
+    snprintf(st.line, sizeof st.line, "%d.%d FPS  %d img  CPU %d%%%s", emu10 / 10, emu10 % 10,
+             (int)((uint64_t)st.vid * 1000000ull / dt), cpu, st.under ? "  audio!" : "");
+    printf("[st] emu %d vid %d cpu %d%% under %d rate %d\n", st.emu, st.vid, cpu, st.under, audio_rate_now());
+#ifdef WS_DCPROF
+    if (st.emu) printf("[pr] cpu %llu scene %llu snd %llu us/f\n", (unsigned long long)(ws_prof_acc[0] / 1000 / st.emu),
+                       (unsigned long long)(ws_prof_acc[1] / 1000 / st.emu), (unsigned long long)(ws_prof_acc[2] / 1000 / st.emu));
+    memset(ws_prof_acc, 0, sizeof ws_prof_acc);
+#endif
+    st.t0 = now; st.wait = 0; st.emu = st.vid = st.under = 0;
 }
+
+/* Envia el frame (escena del nucleo + texto). upload = hay escena nueva que subir. */
+static void present(int upload) {
+    uint64_t a = timer_us_gettime64();
+    gpu_wait_render();
+    uint64_t b = timer_us_gettime64();
+    if (upload) gpu_upload(g_ws);
+    uint64_t c = timer_us_gettime64();
+    gpu_frame_begin();
+    uint64_t d = timer_us_gettime64();
+    st.wait += (b - a) + (d - c);
+    gpu_frame_game(g_ws);
+    gpu_frame_tr();
+    osd_frame();
+    draw_osd();
+    gpu_frame_end();
+    st.vid++;
+}
+
+static int run_game(void) {
+    const uint64_t frame_us = (uint64_t)(1000000.0 / WS_FPS);
+    uint64_t next = timer_us_gettime64();
+    st.t0 = next; st.wait = 0; st.emu = st.vid = st.under = 0; st.line[0] = 0;
+    strcpy(st.line, "...");
+    pad_t pad;
+    int vertical = ws_is_vertical(g_ws);
+    for (;;) {
+        input_read(&pad);
+        if (input_menu_combo(&pad)) {
+            audio_pause(1);
+            int r = ui_pause(g_ws, vertical);
+            audio_pause(0);
+            if (r == PM_RESET) { ws_reset(g_ws); ws_set_scene_mode(g_ws, 1); ws_set_scene_band_limit(g_ws, 64); gpu_reset(); }
+            if (r == PM_BROWSER || r == PM_EXIT) return r;
+            next = timer_us_gettime64();
+            st.t0 = next; st.wait = 0; st.emu = st.vid = 0;
+            continue;
+        }
+        uint64_t now = timer_us_gettime64();
+        int due = 0;
+        /* La WonderSwan va a 75.47 Hz y la TV a 60/50: unos refrescos llevan 1 frame de emulacion y otros 2.
+         * Tope de 3 para no entrar en espiral si vamos tarde. */
+        while (next <= now && due < 3) { due++; next += frame_us; }
+        if (next + 4 * frame_us < now) next = now;
+        if (!due) { present(0); audio_poll(); stats_tick(timer_us_gettime64()); continue; }   /* vsync sin frame nuevo */
+
+        ws_set_input(g_ws, input_to_ws(&pad, gpu_rotation(), g_set.swap_ab));
+        for (int i = 0; i < due - 1; i++) {            /* frames intermedios: se emulan sin render */
+            ws_set_skip_render(g_ws, 1);
+            ws_run_frame(g_ws);
+            audio_poll();
+        }
+        ws_set_skip_render(g_ws, 0);
+        ws_run_visible(g_ws);
+        present(1);
+        ws_run_vblank(g_ws);
+        audio_poll();
+        st.emu += due;
+        stats_tick(timer_us_gettime64());
+    }
+}
+
+#ifdef WS_DCPROF
+/* Calibracion: 10 M vueltas de "dt; bf" (2 ciclos por vuelta en una SH4 real a 200 MHz = 100 ms). */
+static void calibrate(void) {
+    uint64_t a = timer_us_gettime64();
+    uint32_t n = 10000000;
+    __asm__ volatile("1: dt %0\n\tbf 1b" : "+r"(n) : : "t");
+    uint64_t b = timer_us_gettime64();
+    printf("[cal] 10M vueltas dt/bf: %llu us (SH4 real ~100000)\n", (unsigned long long)(b - a));
+}
+#endif
 
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
-
-    FILE *f = fopen(ROM_PATH, "rb");
-    if (!f) { printf("wsdc: no se encuentra %s\n", ROM_PATH); return 1; }
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-    uint8_t *buf = malloc(n);
-    if (!buf || fread(buf, 1, n, f) != (size_t)n) { fclose(f); printf("wsdc: lectura fallida\n"); return 1; }
-    fclose(f);
-
-    ws_t *ws = ws_create();
-    if (!ws || ws_load_rom(ws, buf, n)) { printf("wsdc: ROM no valida\n"); return 1; }
-    free(buf);   /* el nucleo guarda su propia copia */
-
+#ifdef WS_DCPROF
+    calibrate();
+#endif
     gpu_init();                    /* inicia la PVR con sus parametros propios (no llamar a pvr_init_defaults) */
-    ws_set_scene_mode(ws, 1);
-    audio_init(ws);
-    int vertical = ws_is_vertical(ws);
-    if (vertical) gpu_set_rotation(GPU_ROT_CW);
-
-    const uint64_t frame_us = (uint64_t)(1000000.0 / WS_FPS);
-    uint64_t next = timer_us_gettime64();
-
-    while (!quit_requested()) {
-        uint64_t now = timer_us_gettime64();
-        int due = 0;
-        /* La WonderSwan va a 75.47 Hz y la TV a 60/50: unos frames del refresco llevan 1 frame de emulacion
-         * y otros 2. Tope de 3 para no entrar en espiral si vamos tarde. */
-        while (next <= now && due < 3) { due++; next += frame_us; }
-        if (next + 4 * frame_us < now) next = now;
-
-        if (!due) { gpu_draw(ws); audio_poll(); continue; }   /* nada nuevo: se reenvia la escena (vsync) */
-
-        if (vertical && x_pressed_edge()) gpu_set_rotation(gpu_rotation() == GPU_ROT_CW ? GPU_ROT_CCW : GPU_ROT_CW);
-        ws_set_input(ws, read_input(vertical));
-        uint64_t t0 = timer_us_gettime64();
-        for (int i = 0; i < due - 1; i++) {            /* frames intermedios: se emulan sin render */
-            ws_set_skip_render(ws, 1);
-            ws_run_frame(ws);
+    gpu_set_view(g_set.view);
+    osd_init();
+    audio_init();
+    char path[256];
+    for (;;) {
+        if (!ui_browser(path, sizeof path, g_ws)) {
+            if (g_ws) { ui_wait_release(g_ws); audio_pause(0); }
+        } else if (!load_rom(path)) {
+            continue;
         }
-        ws_set_skip_render(ws, 0);
-        ws_run_visible(ws);
-        uint64_t t1 = timer_us_gettime64();
-        gpu_upload(ws);
-        uint64_t t2 = timer_us_gettime64();
-        gpu_draw(ws);
-        uint64_t t3 = timer_us_gettime64();
-        ws_run_vblank(ws);
-        uint64_t t4 = timer_us_gettime64();
-        audio_poll();
-        static uint64_t s_emu, s_up, s_draw, s_last; static int s_ef, s_rf;
-        s_emu += (t1 - t0) + (t4 - t3); s_up += t2 - t1; s_draw += t3 - t2; s_ef += due; s_rf++;
-        if (t4 - s_last >= 1000000) {
-            printf("[st] emu %d f %llu us/f | vid %d upload %llu draw %llu us | under %d\n", s_ef,
-                   (unsigned long long)(s_emu / (s_ef ? s_ef : 1)), s_rf, (unsigned long long)(s_up / s_rf),
-                   (unsigned long long)(s_draw / s_rf), g_under);
-            extern uint64_t ws_prof_acc[4];
-            printf("[pr] cpu %llu scene %llu snd %llu us/f\n", (unsigned long long)(ws_prof_acc[0] / 1000 / s_ef),
-                   (unsigned long long)(ws_prof_acc[1] / 1000 / s_ef), (unsigned long long)(ws_prof_acc[2] / 1000 / s_ef));
-            memset(ws_prof_acc, 0, sizeof ws_prof_acc);
-            s_emu = s_up = s_draw = 0; s_ef = s_rf = 0; s_last = t4; g_under = 0;
-        }
+        if (!g_ws) continue;
+        ui_wait_release(NULL);
+        int r = run_game();
+        if (r == PM_EXIT) break;
+        audio_pause(1);
     }
-
     audio_shutdown();
-    ws_destroy(ws);
+    ws_destroy(g_ws);
     gpu_shutdown();
+    arch_menu();
     return 0;
 }

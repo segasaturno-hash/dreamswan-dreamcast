@@ -59,6 +59,7 @@ void audio_init(void) {
 void audio_attach(ws_t *ws) {
     g_ws = ws;
     g_priming = 1;
+    g_paused = 0;
     set_rate(AUDIO_RATE);
 }
 

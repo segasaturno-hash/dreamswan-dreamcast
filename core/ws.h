@@ -75,6 +75,10 @@ void ws_destroy(ws_t *w);
 
 /* Copia la ROM. Devuelve 0 si OK. Detecta mono/color por el footer. */
 int ws_load_rom(ws_t *w, const uint8_t *rom, size_t size);
+/* Sin copia (para no tener la ROM dos veces en los 16 MB de la Dreamcast): reservar ws_rom_alloc_size(tamano) bytes,
+ * leer la ROM AL FINAL del bufer, rellenar el principio con 0xFF y pasarlo; el nucleo se queda el bufer (free al destruir). */
+size_t ws_rom_alloc_size(size_t size);
+int ws_load_rom_owned(ws_t *w, uint8_t *buf, size_t alloc_size);
 void ws_reset(ws_t *w);
 
 void ws_set_input(ws_t *w, uint16_t buttons);
