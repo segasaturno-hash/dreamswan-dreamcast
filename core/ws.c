@@ -15,18 +15,26 @@
 enum { ES = 0, CS = 1, SS = 2, DS = 3 };
 enum { AX = 0, CX = 1, DX = 2, BX = 3, SP = 4, BP = 5, SI = 6, DI = 7 };
 
-struct ws {
-    /* CPU */
+/* Estado de la CPU. Vive en una variable local mientras se ejecuta una linea: asi las escrituras a la memoria emulada
+ * (punteros a bytes, que segun C pueden apuntar a cualquier cosa) no obligan a gcc a releer registros y flags. */
+typedef struct {
     uint16_t r[8];
     uint16_t sr[4];
     uint16_t ip;
     uint8_t cf, pf, af, zf, sf, of, df, iff, tf;
     uint8_t halted;
+    uint8_t chk;                  /* 1 = revisar IRQ/HLT/ciclos de GDMA antes de la siguiente instruccion (tras OUT, STI, POPF, IRET, HLT) */
     int cyc;
     int ovr;                      /* segmento forzado por prefijo, -1 = ninguno */
     uint8_t mod, reg, rm;
     uint16_t ea;
     uint8_t easeg;
+} cpu_t;
+
+struct ws {
+    /* CPU: el bucle de ejecucion (run_line) trabaja sobre una copia local y la devuelve al acabar la linea */
+    cpu_t c;
+    int cyc_debt;                 /* ciclos que la CPU debe por un GDMA lanzado con OUT (se cobran al volver) */
     /* Campos calientes justo detras de la CPU: en SH4 los desplazamientos pequenos se direccionan sin
      * cargar constantes (el struct pesa ~1,5 MB y lo que va detras de los arrays grandes cuesta mas). */
     uint8_t *segp[16];
@@ -39,6 +47,7 @@ struct ws {
     uint32_t il_side;
     int il_cyc, il_line;
     uint16_t il_r[8], il_sr[4], il_f;
+    uint8_t il_armed;             /* la instantanea completa es de la vuelta anterior */
     uint8_t io[256];
 
     uint64_t icount;              /* solo con -DWS_PROFILE */
@@ -121,6 +130,7 @@ static int col12_ready;
 
 /* Camino caliente de la CPU: inlineado forzado (en SH4 cada llamada guarda/restaura registros). */
 #define AI static inline __attribute__((always_inline))
+#pragma GCC diagnostic ignored "-Wunused-parameter"   /* las funciones de la CPU reciben (w, c) aunque no usen los dos */
 
 /* ---------------------------------------------------------------- bus */
 
@@ -133,14 +143,34 @@ AI void wr8(ws_t *w, uint32_t a, uint8_t v) {
         w->dpage[(a >> 8) & 255] |= (uint8_t)(!s * 3);   /* bit0: tiles, bit1: mapas/OAM */
     }
 }
-AI uint32_t phys(ws_t *w, int seg, uint16_t off) { return ((uint32_t)w->sr[seg] << 4) + off; }
+AI uint32_t phys(ws_t *w, cpu_t *c, int seg, uint16_t off) { return ((uint32_t)c->sr[seg] << 4) + off; }
 AI uint16_t rd16p(ws_t *w, uint32_t a) { return rd8(w, a) | (rd8(w, a + 1) << 8); }
-AI uint16_t rd16s(ws_t *w, int seg, uint16_t off) {
-    return rd8(w, phys(w, seg, off)) | (rd8(w, phys(w, seg, (uint16_t)(off + 1))) << 8);
+/* 16 bits: si ni el desplazamiento ni la direccion lineal estan en el ultimo byte (segmento o banco de 64 KB), los dos
+ * bytes estan seguidos en el mismo bloque y se acceden con un solo calculo de direccion. Si no, byte a byte como antes. */
+AI uint16_t rd16s(ws_t *w, cpu_t *c, int seg, uint16_t off) {
+    uint32_t a = phys(w, c, seg, off);
+    if (__builtin_expect(off != 0xFFFF && (a & 0xFFFF) != 0xFFFF, 1)) {
+        const uint8_t *p = w->segp[(a >> 16) & 15] + (a & 0xFFFF);
+        return (uint16_t)(p[0] | (p[1] << 8));
+    }
+    return rd8(w, a) | (rd8(w, phys(w, c, seg, (uint16_t)(off + 1))) << 8);
 }
-AI void wr16s(ws_t *w, int seg, uint16_t off, uint16_t v) {
-    wr8(w, phys(w, seg, off), v & 0xFF);
-    wr8(w, phys(w, seg, (uint16_t)(off + 1)), v >> 8);
+AI void wr16s(ws_t *w, cpu_t *c, int seg, uint16_t off, uint16_t v) {
+    uint32_t a = phys(w, c, seg, off);
+    if (__builtin_expect(off != 0xFFFF && (a & 0xFFFF) != 0xFFFF, 1)) {
+        uint32_t s = (a >> 16) & 15;
+        w->side += 2;                                    /* igual que dos wr8 */
+        if (s < 2) {
+            uint8_t *p = w->segp[s] + (a & 0xFFFF);
+            p[0] = v & 0xFF; p[1] = v >> 8;
+            uint8_t m = (uint8_t)(!s * 3);
+            w->dpage[(a >> 8) & 255] |= m;
+            w->dpage[((a + 1) >> 8) & 255] |= m;
+        }
+        return;
+    }
+    wr8(w, a, v & 0xFF);
+    wr8(w, phys(w, c, seg, (uint16_t)(off + 1)), v >> 8);
 }
 
 static void remap(ws_t *w) {
@@ -231,7 +261,7 @@ static void gdma_run(ws_t *w) {
     w->io[0x44] = dst & 0xFF; w->io[0x45] = (dst >> 8) & 0xFF;
     w->io[0x46] = len & 0xFF; w->io[0x47] = (len >> 8) & 0xFF;
     w->io[0x48] &= 0x7F;
-    if (words) w->cyc -= 5 + 2 * words;
+    if (words) w->cyc_debt += 5 + 2 * words;
 }
 
 static void sdma_start(ws_t *w) {
@@ -287,7 +317,7 @@ static uint8_t in8(ws_t *w, uint8_t p) {
 
 void ws_out(ws_t *w, uint8_t p, uint8_t v) {
 #ifdef WS_TRACE
-    fprintf(stderr, "OUT %02X <- %02X  (%04X:%04X)\n", p, v, w->sr[CS], w->ip);
+    fprintf(stderr, "OUT %02X <- %02X  (%04X:%04X)\n", p, v, w->c.sr[CS], w->c.ip);
 #endif
     w->side++;
     switch (p) {
@@ -325,231 +355,250 @@ void ws_out(ws_t *w, uint8_t p, uint8_t v) {
 
 /* ---------------------------------------------------------------- CPU */
 
-AI uint8_t *r8p(ws_t *w, int n) { return (uint8_t *)&w->r[n & 3] + (n >> 2); }
-
-static uint16_t getf(ws_t *w) {
-    return 0xF002 | w->cf | (w->pf << 2) | (w->af << 4) | (w->zf << 6) | (w->sf << 7) |
-           (w->tf << 8) | (w->iff << 9) | (w->df << 10) | (w->of << 11);
-}
-static void setf(ws_t *w, uint16_t f) {
-    w->cf = f & 1; w->pf = (f >> 2) & 1; w->af = (f >> 4) & 1; w->zf = (f >> 6) & 1;
-    w->sf = (f >> 7) & 1; w->tf = (f >> 8) & 1; w->iff = (f >> 9) & 1;
-    w->df = (f >> 10) & 1; w->of = (f >> 11) & 1;
+/* Registros de 8 bits: 0..3 = AL CL DL BL (byte bajo), 4..7 = AH CH DH BH (byte alto). Sin punteros: si se tomara la
+ * direccion de c->r, el cpu_t local no podria vivir en registros. */
+AI uint32_t get8(const cpu_t *c, int n) { uint16_t v = c->r[n & 3]; return (n & 4) ? v >> 8 : v & 0xFF; }
+AI void set8(cpu_t *c, int n, uint32_t v) {
+    uint16_t *r = &c->r[n & 3];
+    *r = (n & 4) ? (uint16_t)((*r & 0x00FF) | ((v & 0xFF) << 8)) : (uint16_t)((*r & 0xFF00) | (v & 0xFF));
 }
 
-AI uint8_t fetch8(ws_t *w) { return rd8(w, phys(w, CS, w->ip++)); }
-AI uint16_t fetch16(ws_t *w) { uint16_t l = fetch8(w); return l | (fetch8(w) << 8); }
+AI uint16_t getf(ws_t *w, cpu_t *c) {
+    return 0xF002 | c->cf | (c->pf << 2) | (c->af << 4) | (c->zf << 6) | (c->sf << 7) |
+           (c->tf << 8) | (c->iff << 9) | (c->df << 10) | (c->of << 11);
+}
+AI void setf(ws_t *w, cpu_t *c, uint16_t f) {
+    c->cf = f & 1; c->pf = (f >> 2) & 1; c->af = (f >> 4) & 1; c->zf = (f >> 6) & 1;
+    c->sf = (f >> 7) & 1; c->tf = (f >> 8) & 1; c->iff = (f >> 9) & 1;
+    c->df = (f >> 10) & 1; c->of = (f >> 11) & 1;
+}
 
-AI void push(ws_t *w, uint16_t v) { w->r[SP] -= 2; wr16s(w, SS, w->r[SP], v); }
-AI uint16_t pop(ws_t *w) { uint16_t v = rd16s(w, SS, w->r[SP]); w->r[SP] += 2; return v; }
+AI uint8_t fetch8(ws_t *w, cpu_t *c) { return rd8(w, phys(w, c, CS, c->ip++)); }
+AI uint16_t fetch16(ws_t *w, cpu_t *c) { uint16_t l = fetch8(w, c); return l | (fetch8(w, c) << 8); }
+
+AI void push(ws_t *w, cpu_t *c, uint16_t v) { c->r[SP] -= 2; wr16s(w, c, SS, c->r[SP], v); }
+AI uint16_t pop(ws_t *w, cpu_t *c) { uint16_t v = rd16s(w, c, SS, c->r[SP]); c->r[SP] += 2; return v; }
 
 /* Bucle de espera (exacto): en cada salto hacia atras se guarda el estado. Si se vuelve al mismo destino en la
  * misma linea, sin ningun efecto entremedias (escritura, IN/OUT, interrupcion) y con registros y flags identicos,
  * el estado es periodico con periodo P ciclos: se descuentan de golpe todas las vueltas enteras que caben en lo que
  * queda de linea. La ejecucion resultante es la misma que sin el atajo (mismas IRQ, mismo punto de la vuelta). */
-static void idle_check(ws_t *w) {
-    uint16_t f = getf(w);
-    if (w->ip == w->il_ip && w->sr[CS] == w->il_cs && w->side == w->il_side && w->line == w->il_line &&
-        f == w->il_f && !memcmp(w->r, w->il_r, sizeof w->r) && !memcmp(w->sr, w->il_sr, sizeof w->sr)) {
-        int p = w->il_cyc - w->cyc;
-        if (p > 0 && w->cyc > p) w->cyc -= ((w->cyc - 1) / p) * p;
+AI void idle_check(ws_t *w, cpu_t *c) {
+    /* Fase barata: si cambia el destino, hubo efectos o cambio de linea, solo se apunta y se desarma. La instantanea
+     * completa se toma al repetir sin efectos y se compara en la vuelta siguiente: el atajo llega una vuelta mas tarde
+     * que comparando siempre, pero como descuenta vueltas enteras la ejecucion resultante es la misma.
+     * (Comparaciones campo a campo: memcmp/memcpy tomarian la direccion del cpu_t local.) */
+    if (c->ip != w->il_ip || w->side != w->il_side || w->line != w->il_line || c->sr[CS] != w->il_cs) {
+        w->il_ip = c->ip; w->il_side = w->side; w->il_line = w->line; w->il_cs = c->sr[CS]; w->il_armed = 0;
+        return;
     }
-    w->il_ip = w->ip; w->il_cs = w->sr[CS]; w->il_side = w->side; w->il_line = w->line; w->il_f = f;
-    memcpy(w->il_r, w->r, sizeof w->r); memcpy(w->il_sr, w->sr, sizeof w->sr);
-    w->il_cyc = w->cyc;
+    uint16_t f = getf(w, c);
+    if (w->il_armed && f == w->il_f) {
+        int same = 1;
+        for (int i = 0; i < 8; i++) same &= c->r[i] == w->il_r[i];
+        for (int i = 0; i < 4; i++) same &= c->sr[i] == w->il_sr[i];
+        int p = w->il_cyc - c->cyc;
+        if (same && p > 0 && c->cyc > p) c->cyc -= ((c->cyc - 1) / p) * p;
+    }
+    w->il_f = f;
+    for (int i = 0; i < 8; i++) w->il_r[i] = c->r[i];
+    for (int i = 0; i < 4; i++) w->il_sr[i] = c->sr[i];
+    w->il_cyc = c->cyc;
+    w->il_armed = 1;
 }
 
-static void int_call(ws_t *w, int vec) {
+AI void int_call(ws_t *w, cpu_t *c, int vec) {
     w->side++;
-    push(w, getf(w)); push(w, w->sr[CS]); push(w, w->ip);
-    w->iff = 0; w->tf = 0;
-    w->ip = rd16p(w, vec * 4);
-    w->sr[CS] = rd16p(w, vec * 4 + 2);
+    push(w, c, getf(w, c)); push(w, c, c->sr[CS]); push(w, c, c->ip);
+    c->iff = 0; c->tf = 0;
+    c->ip = rd16p(w, vec * 4);
+    c->sr[CS] = rd16p(w, vec * 4 + 2);
 }
 
-AI void szp(ws_t *w, uint32_t v, int wide) {
-    w->zf = (v & (wide ? 0xFFFF : 0xFF)) == 0;
-    w->sf = (v >> (wide ? 15 : 7)) & 1;
-    w->pf = par8[v & 0xFF];       /* tabla: en SH4 __builtin_parity es una llamada a libgcc */
+AI void szp(ws_t *w, cpu_t *c, uint32_t v, int wide) {
+    c->zf = (v & (wide ? 0xFFFF : 0xFF)) == 0;
+    c->sf = (v >> (wide ? 15 : 7)) & 1;
+    c->pf = par8[v & 0xFF];       /* tabla: en SH4 __builtin_parity es una llamada a libgcc */
 }
 
-AI uint32_t alu(ws_t *w, int op, uint32_t a, uint32_t b, int wide) {
+AI uint32_t alu(ws_t *w, cpu_t *c, int op, uint32_t a, uint32_t b, int wide) {
     uint32_t mask = wide ? 0xFFFF : 0xFF, sign = wide ? 0x8000 : 0x80, r;
-    uint32_t c = (op == 2 || op == 3) ? w->cf : 0;
+    uint32_t cin = (op == 2 || op == 3) ? c->cf : 0;
     switch (op) {
     case 0: case 2:
-        r = a + b + c;
-        w->cf = r > mask; w->af = ((a ^ b ^ r) & 0x10) != 0;
-        w->of = ((a ^ r) & (b ^ r) & sign) != 0;
+        r = a + b + cin;
+        c->cf = r > mask; c->af = ((a ^ b ^ r) & 0x10) != 0;
+        c->of = ((a ^ r) & (b ^ r) & sign) != 0;
         break;
     case 3: case 5: case 7:
-        r = a - b - c;
-        w->cf = a < b + c; w->af = ((a ^ b ^ r) & 0x10) != 0;
-        w->of = ((a ^ b) & (a ^ r) & sign) != 0;
+        r = a - b - cin;
+        c->cf = a < b + cin; c->af = ((a ^ b ^ r) & 0x10) != 0;
+        c->of = ((a ^ b) & (a ^ r) & sign) != 0;
         break;
-    case 1: r = a | b; w->cf = w->of = w->af = 0; break;
-    case 4: r = a & b; w->cf = w->of = w->af = 0; break;
-    default: r = a ^ b; w->cf = w->of = w->af = 0; break;
+    case 1: r = a | b; c->cf = c->of = c->af = 0; break;
+    case 4: r = a & b; c->cf = c->of = c->af = 0; break;
+    default: r = a ^ b; c->cf = c->of = c->af = 0; break;
     }
     r &= mask;
-    szp(w, r, wide);
+    szp(w, c, r, wide);
     return r;
 }
 
-static uint32_t shiftop(ws_t *w, int op, uint32_t v, int cnt, int wide) {
-    uint32_t mask = wide ? 0xFFFF : 0xFF, sign = wide ? 0x8000 : 0x80, orig = v, c;
+AI uint32_t shiftop(ws_t *w, cpu_t *c, int op, uint32_t v, int cnt, int wide) {
+    uint32_t mask = wide ? 0xFFFF : 0xFF, sign = wide ? 0x8000 : 0x80, orig = v, k;
     cnt &= 0x1F;
     if (!cnt) return v;
     for (int i = 0; i < cnt; i++) {
         switch (op) {
-        case 0: c = (v & sign) != 0; v = ((v << 1) | c) & mask; w->cf = c; break;
-        case 1: c = v & 1; v = (v >> 1) | (c ? sign : 0); w->cf = c; break;
-        case 2: c = (v & sign) != 0; v = ((v << 1) | w->cf) & mask; w->cf = c; break;
-        case 3: c = v & 1; v = (v >> 1) | (w->cf ? sign : 0); w->cf = c; break;
-        case 4: case 6: w->cf = (v & sign) != 0; v = (v << 1) & mask; break;
-        case 5: w->cf = v & 1; v >>= 1; break;
-        default: w->cf = v & 1; v = (v >> 1) | (v & sign); break;
+        case 0: k = (v & sign) != 0; v = ((v << 1) | k) & mask; c->cf = k; break;
+        case 1: k = v & 1; v = (v >> 1) | (k ? sign : 0); c->cf = k; break;
+        case 2: k = (v & sign) != 0; v = ((v << 1) | c->cf) & mask; c->cf = k; break;
+        case 3: k = v & 1; v = (v >> 1) | (c->cf ? sign : 0); c->cf = k; break;
+        case 4: case 6: c->cf = (v & sign) != 0; v = (v << 1) & mask; break;
+        case 5: c->cf = v & 1; v >>= 1; break;
+        default: c->cf = v & 1; v = (v >> 1) | (v & sign); break;
         }
     }
     switch (op) {
-    case 0: case 2: case 4: case 6: w->of = ((v & sign) != 0) ^ w->cf; break;
-    case 1: case 3: w->of = ((v & sign) != 0) ^ ((v & (sign >> 1)) != 0); break;
-    case 5: w->of = (orig & sign) != 0; break;
-    default: w->of = 0; break;
+    case 0: case 2: case 4: case 6: c->of = ((v & sign) != 0) ^ c->cf; break;
+    case 1: case 3: c->of = ((v & sign) != 0) ^ ((v & (sign >> 1)) != 0); break;
+    case 5: c->of = (orig & sign) != 0; break;
+    default: c->of = 0; break;
     }
-    if (op >= 4) { szp(w, v, wide); w->af = 0; }
+    if (op >= 4) { szp(w, c, v, wide); c->af = 0; }
     return v;
 }
 
-AI void modrm(ws_t *w) {
-    uint8_t m = fetch8(w);
-    w->mod = m >> 6; w->reg = (m >> 3) & 7; w->rm = m & 7;
-    if (w->mod == 3) return;
+AI void modrm(ws_t *w, cpu_t *c) {
+    uint8_t m = fetch8(w, c);
+    c->mod = m >> 6; c->reg = (m >> 3) & 7; c->rm = m & 7;
+    if (c->mod == 3) return;
     uint16_t off = 0; int seg = DS;
-    switch (w->rm) {
-    case 0: off = w->r[BX] + w->r[SI]; break;
-    case 1: off = w->r[BX] + w->r[DI]; break;
-    case 2: off = w->r[BP] + w->r[SI]; seg = SS; break;
-    case 3: off = w->r[BP] + w->r[DI]; seg = SS; break;
-    case 4: off = w->r[SI]; break;
-    case 5: off = w->r[DI]; break;
-    case 6: if (w->mod == 0) off = fetch16(w); else { off = w->r[BP]; seg = SS; } break;
-    default: off = w->r[BX]; break;
+    switch (c->rm) {
+    case 0: off = c->r[BX] + c->r[SI]; break;
+    case 1: off = c->r[BX] + c->r[DI]; break;
+    case 2: off = c->r[BP] + c->r[SI]; seg = SS; break;
+    case 3: off = c->r[BP] + c->r[DI]; seg = SS; break;
+    case 4: off = c->r[SI]; break;
+    case 5: off = c->r[DI]; break;
+    case 6: if (c->mod == 0) off = fetch16(w, c); else { off = c->r[BP]; seg = SS; } break;
+    default: off = c->r[BX]; break;
     }
-    if (w->mod == 1) off += (int8_t)fetch8(w);
-    else if (w->mod == 2) off += fetch16(w);
-    w->ea = off;
-    w->easeg = w->ovr >= 0 ? w->ovr : seg;
-    w->cyc -= 1;
+    if (c->mod == 1) off += (int8_t)fetch8(w, c);
+    else if (c->mod == 2) off += fetch16(w, c);
+    c->ea = off;
+    c->easeg = c->ovr >= 0 ? c->ovr : seg;
+    c->cyc -= 1;
 }
 
-AI uint32_t rm_get(ws_t *w, int wide) {
-    if (w->mod == 3) return wide ? w->r[w->rm] : *r8p(w, w->rm);
-    return wide ? rd16s(w, w->easeg, w->ea) : rd8(w, phys(w, w->easeg, w->ea));
+AI uint32_t rm_get(ws_t *w, cpu_t *c, int wide) {
+    if (c->mod == 3) return wide ? c->r[c->rm] : get8(c, c->rm);
+    return wide ? rd16s(w, c, c->easeg, c->ea) : rd8(w, phys(w, c, c->easeg, c->ea));
 }
-AI void rm_set(ws_t *w, int wide, uint32_t v) {
-    if (w->mod == 3) { if (wide) w->r[w->rm] = v; else *r8p(w, w->rm) = v; }
-    else if (wide) wr16s(w, w->easeg, w->ea, v);
-    else wr8(w, phys(w, w->easeg, w->ea), v);
+AI void rm_set(ws_t *w, cpu_t *c, int wide, uint32_t v) {
+    if (c->mod == 3) { if (wide) c->r[c->rm] = v; else set8(c, c->rm, v); }
+    else if (wide) wr16s(w, c, c->easeg, c->ea, v);
+    else wr8(w, phys(w, c, c->easeg, c->ea), v);
 }
-AI uint32_t reg_get(ws_t *w, int wide) { return wide ? w->r[w->reg] : *r8p(w, w->reg); }
-AI void reg_set(ws_t *w, int wide, uint32_t v) {
-    if (wide) w->r[w->reg] = v; else *r8p(w, w->reg) = v;
+AI uint32_t reg_get(ws_t *w, cpu_t *c, int wide) { return wide ? c->r[c->reg] : get8(c, c->reg); }
+AI void reg_set(ws_t *w, cpu_t *c, int wide, uint32_t v) {
+    if (wide) c->r[c->reg] = v; else set8(c, c->reg, v);
 }
 
-AI int cond(ws_t *w, int c) {
+AI int cond(ws_t *w, cpu_t *c, int cc) {
     int r;
-    switch (c >> 1) {
-    case 0: r = w->of; break;
-    case 1: r = w->cf; break;
-    case 2: r = w->zf; break;
-    case 3: r = w->cf | w->zf; break;
-    case 4: r = w->sf; break;
-    case 5: r = w->pf; break;
-    case 6: r = w->sf != w->of; break;
-    default: r = w->zf | (w->sf != w->of); break;
+    (void)w;
+    switch (cc >> 1) {
+    case 0: r = c->of; break;
+    case 1: r = c->cf; break;
+    case 2: r = c->zf; break;
+    case 3: r = c->cf | c->zf; break;
+    case 4: r = c->sf; break;
+    case 5: r = c->pf; break;
+    case 6: r = c->sf != c->of; break;
+    default: r = c->zf | (c->sf != c->of); break;
     }
-    return (c & 1) ? !r : r;
+    return (cc & 1) ? !r : r;
 }
 
-static void do_mul(ws_t *w, int wide, int sgn, uint32_t src) {
+AI void do_mul(ws_t *w, cpu_t *c, int wide, int sgn, uint32_t src) {
     if (!wide) {
-        int32_t r = sgn ? (int32_t)(int8_t)w->r[AX] * (int8_t)src : (int32_t)((w->r[AX] & 0xFF) * (src & 0xFF));
-        w->r[AX] = r & 0xFFFF;
-        w->cf = w->of = sgn ? (r != (int8_t)r) : ((r >> 8) != 0);
+        int32_t r = sgn ? (int32_t)(int8_t)c->r[AX] * (int8_t)src : (int32_t)((c->r[AX] & 0xFF) * (src & 0xFF));
+        c->r[AX] = r & 0xFFFF;
+        c->cf = c->of = sgn ? (r != (int8_t)r) : ((r >> 8) != 0);
     } else {
-        int64_t r = sgn ? (int64_t)(int16_t)w->r[AX] * (int16_t)src : (int64_t)w->r[AX] * (src & 0xFFFF);
-        w->r[AX] = r & 0xFFFF; w->r[DX] = (r >> 16) & 0xFFFF;
-        w->cf = w->of = sgn ? (r != (int16_t)r) : ((r >> 16) != 0);
+        int64_t r = sgn ? (int64_t)(int16_t)c->r[AX] * (int16_t)src : (int64_t)c->r[AX] * (src & 0xFFFF);
+        c->r[AX] = r & 0xFFFF; c->r[DX] = (r >> 16) & 0xFFFF;
+        c->cf = c->of = sgn ? (r != (int16_t)r) : ((r >> 16) != 0);
     }
-    w->cyc -= 4;
+    c->cyc -= 4;
 }
 
-static void do_div(ws_t *w, int wide, int sgn, uint32_t src) {
-    w->cyc -= 12;
+AI void do_div(ws_t *w, cpu_t *c, int wide, int sgn, uint32_t src) {
+    c->cyc -= 12;
     if (!wide) {
-        if (!(src & 0xFF)) { int_call(w, 0); return; }
+        if (!(src & 0xFF)) { int_call(w, c, 0); return; }
         if (sgn) {
-            int32_t n = (int16_t)w->r[AX], d = (int8_t)src, q = n / d, rem = n % d;
-            if (q > 127 || q < -127) { int_call(w, 0); return; }
-            w->r[AX] = ((rem & 0xFF) << 8) | (q & 0xFF);
+            int32_t n = (int16_t)c->r[AX], d = (int8_t)src, q = n / d, rem = n % d;
+            if (q > 127 || q < -127) { int_call(w, c, 0); return; }
+            c->r[AX] = ((rem & 0xFF) << 8) | (q & 0xFF);
         } else {
-            uint32_t n = w->r[AX], d = src & 0xFF, q = n / d;
-            if (q > 0xFF) { int_call(w, 0); return; }
-            w->r[AX] = ((n % d) << 8) | q;
+            uint32_t n = c->r[AX], d = src & 0xFF, q = n / d;
+            if (q > 0xFF) { int_call(w, c, 0); return; }
+            c->r[AX] = ((n % d) << 8) | q;
         }
     } else {
-        if (!(src & 0xFFFF)) { int_call(w, 0); return; }
+        if (!(src & 0xFFFF)) { int_call(w, c, 0); return; }
         if (sgn) {
-            int32_t n = (int32_t)(((uint32_t)w->r[DX] << 16) | w->r[AX]), d = (int16_t)src;
-            if (n == INT32_MIN && d == -1) { int_call(w, 0); return; }
+            int32_t n = (int32_t)(((uint32_t)c->r[DX] << 16) | c->r[AX]), d = (int16_t)src;
+            if (n == INT32_MIN && d == -1) { int_call(w, c, 0); return; }
             int32_t q = n / d, rem = n % d;
-            if (q > 32767 || q < -32767) { int_call(w, 0); return; }
-            w->r[AX] = q & 0xFFFF; w->r[DX] = rem & 0xFFFF;
+            if (q > 32767 || q < -32767) { int_call(w, c, 0); return; }
+            c->r[AX] = q & 0xFFFF; c->r[DX] = rem & 0xFFFF;
         } else {
-            uint32_t n = ((uint32_t)w->r[DX] << 16) | w->r[AX], d = src & 0xFFFF, q = n / d;
-            if (q > 0xFFFF) { int_call(w, 0); return; }
-            w->r[AX] = q; w->r[DX] = n % d;
+            uint32_t n = ((uint32_t)c->r[DX] << 16) | c->r[AX], d = src & 0xFFFF, q = n / d;
+            if (q > 0xFFFF) { int_call(w, c, 0); return; }
+            c->r[AX] = q; c->r[DX] = n % d;
         }
     }
 }
 
-static void do_string(ws_t *w, int op, int rep) {
+AI void do_string(ws_t *w, cpu_t *c, int op, int rep) {
     int wide = op & 1, sz = wide ? 2 : 1;
-    int step = w->df ? -sz : sz;
-    int srcseg = w->ovr >= 0 ? w->ovr : DS;
+    int step = c->df ? -sz : sz;
+    int srcseg = c->ovr >= 0 ? c->ovr : DS;
     int base = op & 0xFE;
     for (;;) {
-        if (rep && w->r[CX] == 0) break;
+        if (rep && c->r[CX] == 0) break;
         switch (base) {
         case 0xA4: /* MOVS */
-            if (wide) wr16s(w, ES, w->r[DI], rd16s(w, srcseg, w->r[SI]));
-            else wr8(w, phys(w, ES, w->r[DI]), rd8(w, phys(w, srcseg, w->r[SI])));
-            w->r[SI] += step; w->r[DI] += step; break;
+            if (wide) wr16s(w, c, ES, c->r[DI], rd16s(w, c, srcseg, c->r[SI]));
+            else wr8(w, phys(w, c, ES, c->r[DI]), rd8(w, phys(w, c, srcseg, c->r[SI])));
+            c->r[SI] += step; c->r[DI] += step; break;
         case 0xA6: { /* CMPS */
-            uint32_t a = wide ? rd16s(w, srcseg, w->r[SI]) : rd8(w, phys(w, srcseg, w->r[SI]));
-            uint32_t b = wide ? rd16s(w, ES, w->r[DI]) : rd8(w, phys(w, ES, w->r[DI]));
-            alu(w, 7, a, b, wide);
-            w->r[SI] += step; w->r[DI] += step; break; }
+            uint32_t a = wide ? rd16s(w, c, srcseg, c->r[SI]) : rd8(w, phys(w, c, srcseg, c->r[SI]));
+            uint32_t b = wide ? rd16s(w, c, ES, c->r[DI]) : rd8(w, phys(w, c, ES, c->r[DI]));
+            alu(w, c, 7, a, b, wide);
+            c->r[SI] += step; c->r[DI] += step; break; }
         case 0xAA: /* STOS */
-            if (wide) wr16s(w, ES, w->r[DI], w->r[AX]);
-            else wr8(w, phys(w, ES, w->r[DI]), w->r[AX] & 0xFF);
-            w->r[DI] += step; break;
+            if (wide) wr16s(w, c, ES, c->r[DI], c->r[AX]);
+            else wr8(w, phys(w, c, ES, c->r[DI]), c->r[AX] & 0xFF);
+            c->r[DI] += step; break;
         case 0xAC: /* LODS */
-            if (wide) w->r[AX] = rd16s(w, srcseg, w->r[SI]);
-            else *r8p(w, 0) = rd8(w, phys(w, srcseg, w->r[SI]));
-            w->r[SI] += step; break;
+            if (wide) c->r[AX] = rd16s(w, c, srcseg, c->r[SI]);
+            else set8(c, 0, rd8(w, phys(w, c, srcseg, c->r[SI])));
+            c->r[SI] += step; break;
         default: { /* SCAS */
-            uint32_t b = wide ? rd16s(w, ES, w->r[DI]) : rd8(w, phys(w, ES, w->r[DI]));
-            alu(w, 7, wide ? w->r[AX] : (w->r[AX] & 0xFF), b, wide);
-            w->r[DI] += step; break; }
+            uint32_t b = wide ? rd16s(w, c, ES, c->r[DI]) : rd8(w, phys(w, c, ES, c->r[DI]));
+            alu(w, c, 7, wide ? c->r[AX] : (c->r[AX] & 0xFF), b, wide);
+            c->r[DI] += step; break; }
         }
-        w->cyc -= 2;
+        c->cyc -= 2;
         if (!rep) break;
-        w->r[CX]--;
+        c->r[CX]--;
         if (base == 0xA6 || base == 0xAE) {
-            if (rep == 1 && !w->zf) break;   /* REPZ */
-            if (rep == 2 && w->zf) break;    /* REPNZ */
+            if (rep == 1 && !c->zf) break;   /* REPZ */
+            if (rep == 2 && c->zf) break;    /* REPNZ */
         }
     }
 }
@@ -557,230 +606,246 @@ static void do_string(ws_t *w, int op, int rep) {
 #ifdef WS_OPHIST
 uint64_t ws_ophist[256];
 #endif
-AI void cpu_step(ws_t *w) {
+AI void cpu_step(ws_t *w, cpu_t *c) {
     int rep = 0;
     uint8_t op;
 #ifdef WS_PROFILE
     w->icount++;
 #endif
-    w->ovr = -1;
-    w->cyc -= 2;
+    c->ovr = -1;
+    c->cyc -= 2;
 #ifdef WS_TRACE
-    { static int n; if (n < WS_TRACE) { fprintf(stderr, "%04X:%04X %02X AX=%04X BX=%04X CX=%04X DX=%04X SP=%04X\n", w->sr[CS], w->ip, rd8(w, phys(w, CS, w->ip)), w->r[AX], w->r[BX], w->r[CX], w->r[DX], w->r[SP]); n++; } }
+    { static int n; if (n < WS_TRACE) { fprintf(stderr, "%04X:%04X %02X AX=%04X BX=%04X CX=%04X DX=%04X SP=%04X\n", c->sr[CS], c->ip, rd8(w, phys(w, c, CS, c->ip)), c->r[AX], c->r[BX], c->r[CX], c->r[DX], c->r[SP]); n++; } }
 #endif
-    op = fetch8(w);
+    op = fetch8(w, c);
     while (__builtin_expect(opclass[op] & 1, 0)) {   /* prefijos: una consulta de tabla en vez de 7 comparaciones */
         switch (op) {
-        case 0x26: w->ovr = ES; break;
-        case 0x2E: w->ovr = CS; break;
-        case 0x36: w->ovr = SS; break;
-        case 0x3E: w->ovr = DS; break;
+        case 0x26: c->ovr = ES; break;
+        case 0x2E: c->ovr = CS; break;
+        case 0x36: c->ovr = SS; break;
+        case 0x3E: c->ovr = DS; break;
         case 0xF2: rep = 2; break;
         case 0xF3: rep = 1; break;
         default: break;                               /* 0xF0 LOCK */
         }
-        op = fetch8(w);
+        op = fetch8(w, c);
     }
 #ifdef WS_OPHIST
     { extern uint64_t ws_ophist[256]; ws_ophist[op]++; }
 #endif
 
-    if (opclass[op] & 2) {                            /* ALU r/m,reg / reg,r/m / acc,imm (0x00-0x3F, formas 0-5) */
-        int a = (op >> 3) & 7, form = op & 7;
-        uint32_t x, y, r;
-        switch (form) {
-        case 0: case 1: modrm(w); x = rm_get(w, form); y = reg_get(w, form);
-            r = alu(w, a, x, y, form); if (a != 7) rm_set(w, form, r); break;
-        case 2: case 3: modrm(w); x = reg_get(w, form - 2); y = rm_get(w, form - 2);
-            r = alu(w, a, x, y, form - 2); if (a != 7) reg_set(w, form - 2, r); break;
-        case 4: x = w->r[AX] & 0xFF; r = alu(w, a, x, fetch8(w), 0);
-            if (a != 7) *r8p(w, 0) = r;
-            break;
-        default: r = alu(w, a, w->r[AX], fetch16(w), 1); if (a != 7) w->r[AX] = r; break;
-        }
-        return;
-    }
+    /* Grupo ALU 0x00-0x3F (formas 0-5): un caso por opcode con la operacion y el ancho constantes, asi alu() se
+     * reduce a lo justo (sin switch interno ni calculo de acarreo de entrada donde no hace falta). */
+#define ALU_CASES(A) \
+    case (A) * 8 + 0: { modrm(w, c); uint32_t r = alu(w, c, A, rm_get(w, c, 0), reg_get(w, c, 0), 0); if ((A) != 7) rm_set(w, c, 0, r); break; } \
+    case (A) * 8 + 1: { modrm(w, c); uint32_t r = alu(w, c, A, rm_get(w, c, 1), reg_get(w, c, 1), 1); if ((A) != 7) rm_set(w, c, 1, r); break; } \
+    case (A) * 8 + 2: { modrm(w, c); uint32_t r = alu(w, c, A, reg_get(w, c, 0), rm_get(w, c, 0), 0); if ((A) != 7) reg_set(w, c, 0, r); break; } \
+    case (A) * 8 + 3: { modrm(w, c); uint32_t r = alu(w, c, A, reg_get(w, c, 1), rm_get(w, c, 1), 1); if ((A) != 7) reg_set(w, c, 1, r); break; } \
+    case (A) * 8 + 4: { uint32_t r = alu(w, c, A, c->r[AX] & 0xFF, fetch8(w, c), 0); if ((A) != 7) set8(c, 0, r); break; } \
+    case (A) * 8 + 5: { uint32_t r = alu(w, c, A, c->r[AX], fetch16(w, c), 1); if ((A) != 7) c->r[AX] = (uint16_t)r; break; }
+/* operacion de ALU elegida en ejecucion (grupo 0x80-0x83: campo reg del modrm) -> 8 llamadas con operacion constante */
+#define ALU_DYN(OPV, X, Y, WIDE, R) do { switch (OPV) { \
+    case 0: R = alu(w, c, 0, X, Y, WIDE); break; case 1: R = alu(w, c, 1, X, Y, WIDE); break; \
+    case 2: R = alu(w, c, 2, X, Y, WIDE); break; case 3: R = alu(w, c, 3, X, Y, WIDE); break; \
+    case 4: R = alu(w, c, 4, X, Y, WIDE); break; case 5: R = alu(w, c, 5, X, Y, WIDE); break; \
+    case 6: R = alu(w, c, 6, X, Y, WIDE); break; default: R = alu(w, c, 7, X, Y, WIDE); break; } } while (0)
 
     switch (op) {
-    case 0x06: push(w, w->sr[ES]); break;
-    case 0x0E: push(w, w->sr[CS]); break;
-    case 0x16: push(w, w->sr[SS]); break;
-    case 0x1E: push(w, w->sr[DS]); break;
-    case 0x07: w->sr[ES] = pop(w); break;
-    case 0x17: w->sr[SS] = pop(w); break;
-    case 0x1F: w->sr[DS] = pop(w); break;
+    ALU_CASES(0) ALU_CASES(1) ALU_CASES(2) ALU_CASES(3) ALU_CASES(4) ALU_CASES(5) ALU_CASES(6) ALU_CASES(7)
+    case 0x06: push(w, c, c->sr[ES]); break;
+    case 0x0E: push(w, c, c->sr[CS]); break;
+    case 0x16: push(w, c, c->sr[SS]); break;
+    case 0x1E: push(w, c, c->sr[DS]); break;
+    case 0x07: c->sr[ES] = pop(w, c); break;
+    case 0x17: c->sr[SS] = pop(w, c); break;
+    case 0x1F: c->sr[DS] = pop(w, c); break;
     case 0x0F: break; /* extension V30 no usada en WS */
     case 0x27: { /* DAA */
-        uint8_t al = w->r[AX] & 0xFF, old = al; int oc = w->cf;
-        w->cf = 0;
-        if ((al & 0xF) > 9 || w->af) { w->cf = oc | (al > 0xF9); al += 6; w->af = 1; } else w->af = 0;
-        if (old > 0x99 || oc) { al += 0x60; w->cf = 1; } else w->cf = 0;
-        *r8p(w, 0) = al; szp(w, al, 0); break; }
+        uint8_t al = c->r[AX] & 0xFF, old = al; int oc = c->cf;
+        c->cf = 0;
+        if ((al & 0xF) > 9 || c->af) { c->cf = oc | (al > 0xF9); al += 6; c->af = 1; } else c->af = 0;
+        if (old > 0x99 || oc) { al += 0x60; c->cf = 1; } else c->cf = 0;
+        set8(c, 0, al); szp(w, c, al, 0); break; }
     case 0x2F: { /* DAS */
-        uint8_t al = w->r[AX] & 0xFF, old = al; int oc = w->cf;
-        w->cf = 0;
-        if ((al & 0xF) > 9 || w->af) { w->cf = oc | (al < 6); al -= 6; w->af = 1; } else w->af = 0;
-        if (old > 0x99 || oc) { al -= 0x60; w->cf = 1; }
-        *r8p(w, 0) = al; szp(w, al, 0); break; }
+        uint8_t al = c->r[AX] & 0xFF, old = al; int oc = c->cf;
+        c->cf = 0;
+        if ((al & 0xF) > 9 || c->af) { c->cf = oc | (al < 6); al -= 6; c->af = 1; } else c->af = 0;
+        if (old > 0x99 || oc) { al -= 0x60; c->cf = 1; }
+        set8(c, 0, al); szp(w, c, al, 0); break; }
     case 0x37: /* AAA */
-        if ((w->r[AX] & 0xF) > 9 || w->af) { w->r[AX] += 0x106; w->af = w->cf = 1; } else w->af = w->cf = 0;
-        w->r[AX] &= 0xFF0F; break;
+        if ((c->r[AX] & 0xF) > 9 || c->af) { c->r[AX] += 0x106; c->af = c->cf = 1; } else c->af = c->cf = 0;
+        c->r[AX] &= 0xFF0F; break;
     case 0x3F: /* AAS */
-        if ((w->r[AX] & 0xF) > 9 || w->af) { w->r[AX] -= 6; w->r[AX] = (w->r[AX] & 0xFF) | (((w->r[AX] >> 8) - 1) << 8); w->af = w->cf = 1; }
-        else w->af = w->cf = 0;
-        w->r[AX] &= 0xFF0F; break;
+        if ((c->r[AX] & 0xF) > 9 || c->af) { c->r[AX] -= 6; c->r[AX] = (c->r[AX] & 0xFF) | (((c->r[AX] >> 8) - 1) << 8); c->af = c->cf = 1; }
+        else c->af = c->cf = 0;
+        c->r[AX] &= 0xFF0F; break;
     case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: {
-        int c = w->cf; w->r[op & 7] = alu(w, 0, w->r[op & 7], 1, 1); w->cf = c; break; }
+        int k = c->cf; c->r[op & 7] = alu(w, c, 0, c->r[op & 7], 1, 1); c->cf = k; break; }
     case 0x48: case 0x49: case 0x4A: case 0x4B: case 0x4C: case 0x4D: case 0x4E: case 0x4F: {
-        int c = w->cf; w->r[op & 7] = alu(w, 5, w->r[op & 7], 1, 1); w->cf = c; break; }
-    case 0x50: case 0x51: case 0x52: case 0x53: case 0x55: case 0x56: case 0x57: push(w, w->r[op & 7]); break;
-    case 0x54: push(w, w->r[SP] - 2); break; /* 186+: empuja SP ya decrementado */
-    case 0x58: case 0x59: case 0x5A: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x5F: w->r[op & 7] = pop(w); break;
-    case 0x60: { uint16_t sp = w->r[SP]; push(w, w->r[AX]); push(w, w->r[CX]); push(w, w->r[DX]); push(w, w->r[BX]);
-        push(w, sp); push(w, w->r[BP]); push(w, w->r[SI]); push(w, w->r[DI]); break; }
-    case 0x61: w->r[DI] = pop(w); w->r[SI] = pop(w); w->r[BP] = pop(w); pop(w);
-        w->r[BX] = pop(w); w->r[DX] = pop(w); w->r[CX] = pop(w); w->r[AX] = pop(w); break;
-    case 0x62: modrm(w); break; /* BOUND: ignorado */
-    case 0x68: push(w, fetch16(w)); break;
-    case 0x6A: push(w, (int16_t)(int8_t)fetch8(w)); break;
+        int k = c->cf; c->r[op & 7] = alu(w, c, 5, c->r[op & 7], 1, 1); c->cf = k; break; }
+    case 0x50: case 0x51: case 0x52: case 0x53: case 0x55: case 0x56: case 0x57: push(w, c, c->r[op & 7]); break;
+    case 0x54: push(w, c, c->r[SP] - 2); break; /* 186+: empuja SP ya decrementado */
+    case 0x58: case 0x59: case 0x5A: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x5F: c->r[op & 7] = pop(w, c); break;
+    case 0x60: { uint16_t sp = c->r[SP]; push(w, c, c->r[AX]); push(w, c, c->r[CX]); push(w, c, c->r[DX]); push(w, c, c->r[BX]);
+        push(w, c, sp); push(w, c, c->r[BP]); push(w, c, c->r[SI]); push(w, c, c->r[DI]); break; }
+    case 0x61: c->r[DI] = pop(w, c); c->r[SI] = pop(w, c); c->r[BP] = pop(w, c); pop(w, c);
+        c->r[BX] = pop(w, c); c->r[DX] = pop(w, c); c->r[CX] = pop(w, c); c->r[AX] = pop(w, c); break;
+    case 0x62: modrm(w, c); break; /* BOUND: ignorado */
+    case 0x68: push(w, c, fetch16(w, c)); break;
+    case 0x6A: push(w, c, (int16_t)(int8_t)fetch8(w, c)); break;
     case 0x69: case 0x6B: {
-        modrm(w); int32_t s = (int16_t)rm_get(w, 1);
-        int32_t i = op == 0x69 ? (int16_t)fetch16(w) : (int8_t)fetch8(w);
-        int32_t r = s * i; w->r[w->reg] = r & 0xFFFF; w->cf = w->of = (r != (int16_t)r); w->cyc -= 3; break; }
+        modrm(w, c); int32_t s = (int16_t)rm_get(w, c, 1);
+        int32_t i = op == 0x69 ? (int16_t)fetch16(w, c) : (int8_t)fetch8(w, c);
+        int32_t r = s * i; c->r[c->reg] = r & 0xFFFF; c->cf = c->of = (r != (int16_t)r); c->cyc -= 3; break; }
     case 0x6C: case 0x6D: case 0x6E: case 0x6F: break; /* INS/OUTS: TODO */
-    case 0x70: case 0x71: case 0x72: case 0x73: case 0x74: case 0x75: case 0x76: case 0x77:
-    case 0x78: case 0x79: case 0x7A: case 0x7B: case 0x7C: case 0x7D: case 0x7E: case 0x7F: {
-        int8_t d = fetch8(w); if (cond(w, op & 15)) { w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); } break; }
-    case 0x80: case 0x81: case 0x82: case 0x83: {
-        int wide = op & 1; modrm(w);
-        uint32_t x = rm_get(w, wide), y;
-        if (op == 0x81) y = fetch16(w);
-        else if (op == 0x83) y = (uint16_t)(int16_t)(int8_t)fetch8(w);
-        else y = fetch8(w);
-        uint32_t r = alu(w, w->reg, x, wide ? y : (y & 0xFF), wide);
-        if (w->reg != 7) rm_set(w, wide, r);
-        break; }
-    case 0x84: case 0x85: { int wide = op & 1; modrm(w); alu(w, 4, rm_get(w, wide), reg_get(w, wide), wide); break; }
-    case 0x86: case 0x87: { int wide = op & 1; modrm(w); uint32_t a = rm_get(w, wide), b = reg_get(w, wide);
-        rm_set(w, wide, b); reg_set(w, wide, a); break; }
-    case 0x88: case 0x89: { int wide = op & 1; modrm(w); rm_set(w, wide, reg_get(w, wide)); break; }
-    case 0x8A: case 0x8B: { int wide = op & 1; modrm(w); reg_set(w, wide, rm_get(w, wide)); break; }
-    case 0x8C: modrm(w); rm_set(w, 1, w->sr[w->reg & 3]); break;
-    case 0x8D: modrm(w); w->r[w->reg] = w->ea; break;
-    case 0x8E: modrm(w); w->sr[w->reg & 3] = rm_get(w, 1); break;
-    case 0x8F: { uint16_t v = pop(w); modrm(w); rm_set(w, 1, v); break; }
+    /* saltos condicionales: un caso por condicion (la condicion constante se reduce a leer uno o dos flags) */
+#define JCC(N) case 0x70 + (N): { int8_t d = fetch8(w, c); \
+        if (cond(w, c, N)) { c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); } break; }
+    JCC(0) JCC(1) JCC(2) JCC(3) JCC(4) JCC(5) JCC(6) JCC(7)
+    JCC(8) JCC(9) JCC(10) JCC(11) JCC(12) JCC(13) JCC(14) JCC(15)
+    case 0x80: case 0x82: { modrm(w, c); uint32_t x = rm_get(w, c, 0), y = fetch8(w, c), r;
+        ALU_DYN(c->reg, x, y, 0, r); if (c->reg != 7) rm_set(w, c, 0, r); break; }
+    case 0x81: { modrm(w, c); uint32_t x = rm_get(w, c, 1), y = fetch16(w, c), r;
+        ALU_DYN(c->reg, x, y, 1, r); if (c->reg != 7) rm_set(w, c, 1, r); break; }
+    case 0x83: { modrm(w, c); uint32_t x = rm_get(w, c, 1), y = (uint16_t)(int16_t)(int8_t)fetch8(w, c), r;
+        ALU_DYN(c->reg, x, y, 1, r); if (c->reg != 7) rm_set(w, c, 1, r); break; }
+    /* ancho constante en los mov y test mas usados (un caso por opcode) */
+    case 0x84: { modrm(w, c); alu(w, c, 4, rm_get(w, c, 0), reg_get(w, c, 0), 0); break; }
+    case 0x85: { modrm(w, c); alu(w, c, 4, rm_get(w, c, 1), reg_get(w, c, 1), 1); break; }
+    case 0x86: case 0x87: { int wide = op & 1; modrm(w, c); uint32_t a = rm_get(w, c, wide), b = reg_get(w, c, wide);
+        rm_set(w, c, wide, b); reg_set(w, c, wide, a); break; }
+    case 0x88: { modrm(w, c); rm_set(w, c, 0, reg_get(w, c, 0)); break; }
+    case 0x89: { modrm(w, c); rm_set(w, c, 1, reg_get(w, c, 1)); break; }
+    case 0x8A: { modrm(w, c); reg_set(w, c, 0, rm_get(w, c, 0)); break; }
+    case 0x8B: { modrm(w, c); reg_set(w, c, 1, rm_get(w, c, 1)); break; }
+    case 0x8C: modrm(w, c); rm_set(w, c, 1, c->sr[c->reg & 3]); break;
+    case 0x8D: modrm(w, c); c->r[c->reg] = c->ea; break;
+    case 0x8E: modrm(w, c); c->sr[c->reg & 3] = rm_get(w, c, 1); break;
+    case 0x8F: { uint16_t v = pop(w, c); modrm(w, c); rm_set(w, c, 1, v); break; }
     case 0x90: break;
     case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97: {
-        uint16_t t = w->r[AX]; w->r[AX] = w->r[op & 7]; w->r[op & 7] = t; break; }
-    case 0x98: w->r[AX] = (int16_t)(int8_t)(w->r[AX] & 0xFF); break;
-    case 0x99: w->r[DX] = (w->r[AX] & 0x8000) ? 0xFFFF : 0; break;
-    case 0x9A: { uint16_t o = fetch16(w), s = fetch16(w); push(w, w->sr[CS]); push(w, w->ip);
-        w->ip = o; w->sr[CS] = s; w->cyc -= 4; break; }
+        uint16_t t = c->r[AX]; c->r[AX] = c->r[op & 7]; c->r[op & 7] = t; break; }
+    case 0x98: c->r[AX] = (int16_t)(int8_t)(c->r[AX] & 0xFF); break;
+    case 0x99: c->r[DX] = (c->r[AX] & 0x8000) ? 0xFFFF : 0; break;
+    case 0x9A: { uint16_t o = fetch16(w, c), s = fetch16(w, c); push(w, c, c->sr[CS]); push(w, c, c->ip);
+        c->ip = o; c->sr[CS] = s; c->cyc -= 4; break; }
     case 0x9B: break;
-    case 0x9C: push(w, getf(w)); break;
-    case 0x9D: setf(w, pop(w)); break;
-    case 0x9E: { uint8_t f = w->r[AX] >> 8; w->cf = f & 1; w->pf = (f >> 2) & 1; w->af = (f >> 4) & 1;
-        w->zf = (f >> 6) & 1; w->sf = (f >> 7) & 1; break; }
-    case 0x9F: w->r[AX] = (w->r[AX] & 0xFF) | ((getf(w) & 0xFF) << 8); break;
-    case 0xA0: { uint16_t o = fetch16(w); *r8p(w, 0) = rd8(w, phys(w, w->ovr >= 0 ? w->ovr : DS, o)); break; }
-    case 0xA1: { uint16_t o = fetch16(w); w->r[AX] = rd16s(w, w->ovr >= 0 ? w->ovr : DS, o); break; }
-    case 0xA2: { uint16_t o = fetch16(w); wr8(w, phys(w, w->ovr >= 0 ? w->ovr : DS, o), w->r[AX] & 0xFF); break; }
-    case 0xA3: { uint16_t o = fetch16(w); wr16s(w, w->ovr >= 0 ? w->ovr : DS, o, w->r[AX]); break; }
+    case 0x9C: push(w, c, getf(w, c)); break;
+    case 0x9D: setf(w, c, pop(w, c)); c->chk = 1; break;
+    case 0x9E: { uint8_t f = c->r[AX] >> 8; c->cf = f & 1; c->pf = (f >> 2) & 1; c->af = (f >> 4) & 1;
+        c->zf = (f >> 6) & 1; c->sf = (f >> 7) & 1; break; }
+    case 0x9F: c->r[AX] = (c->r[AX] & 0xFF) | ((getf(w, c) & 0xFF) << 8); break;
+    case 0xA0: { uint16_t o = fetch16(w, c); set8(c, 0, rd8(w, phys(w, c, c->ovr >= 0 ? c->ovr : DS, o))); break; }
+    case 0xA1: { uint16_t o = fetch16(w, c); c->r[AX] = rd16s(w, c, c->ovr >= 0 ? c->ovr : DS, o); break; }
+    case 0xA2: { uint16_t o = fetch16(w, c); wr8(w, phys(w, c, c->ovr >= 0 ? c->ovr : DS, o), c->r[AX] & 0xFF); break; }
+    case 0xA3: { uint16_t o = fetch16(w, c); wr16s(w, c, c->ovr >= 0 ? c->ovr : DS, o, c->r[AX]); break; }
     case 0xA4: case 0xA5: case 0xA6: case 0xA7:
-    case 0xAA: case 0xAB: case 0xAC: case 0xAD: case 0xAE: case 0xAF: do_string(w, op, rep); break;
-    case 0xA8: alu(w, 4, w->r[AX] & 0xFF, fetch8(w), 0); break;
-    case 0xA9: alu(w, 4, w->r[AX], fetch16(w), 1); break;
-    case 0xB0: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7: *r8p(w, op & 7) = fetch8(w); break;
-    case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBC: case 0xBD: case 0xBE: case 0xBF: w->r[op & 7] = fetch16(w); break;
+    case 0xAA: case 0xAB: case 0xAC: case 0xAD: case 0xAE: case 0xAF: do_string(w, c, op, rep); break;
+    case 0xA8: alu(w, c, 4, c->r[AX] & 0xFF, fetch8(w, c), 0); break;
+    case 0xA9: alu(w, c, 4, c->r[AX], fetch16(w, c), 1); break;
+    case 0xB0: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7: set8(c, op & 7, fetch8(w, c)); break;
+    case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBC: case 0xBD: case 0xBE: case 0xBF: c->r[op & 7] = fetch16(w, c); break;
     case 0xC0: case 0xC1: case 0xD0: case 0xD1: case 0xD2: case 0xD3: {
-        int wide = op & 1; modrm(w);
-        uint32_t v = rm_get(w, wide);
-        int cnt = (op <= 0xC1) ? fetch8(w) : (op & 2) ? (w->r[CX] & 0xFF) : 1;
-        rm_set(w, wide, shiftop(w, w->reg, v, cnt, wide));
-        w->cyc -= cnt & 0x1F; break; }
-    case 0xC2: { uint16_t n = fetch16(w); w->ip = pop(w); w->r[SP] += n; w->cyc -= 3; break; }
-    case 0xC3: w->ip = pop(w); w->cyc -= 3; break;
-    case 0xC4: case 0xC5: { modrm(w); w->r[w->reg] = rd16s(w, w->easeg, w->ea);
-        w->sr[op == 0xC4 ? ES : DS] = rd16s(w, w->easeg, w->ea + 2); break; }
-    case 0xC6: case 0xC7: { int wide = op & 1; modrm(w); rm_set(w, wide, wide ? fetch16(w) : fetch8(w)); break; }
-    case 0xC8: { uint16_t sz = fetch16(w); int lvl = fetch8(w) & 31;
-        push(w, w->r[BP]); uint16_t fp = w->r[SP];
-        for (int i = 1; i < lvl; i++) { w->r[BP] -= 2; push(w, rd16s(w, SS, w->r[BP])); }
-        if (lvl) push(w, fp);
-        w->r[BP] = fp; w->r[SP] -= sz; break; }
-    case 0xC9: w->r[SP] = w->r[BP]; w->r[BP] = pop(w); break;
-    case 0xCA: { uint16_t n = fetch16(w); w->ip = pop(w); w->sr[CS] = pop(w); w->r[SP] += n; w->cyc -= 4; break; }
-    case 0xCB: w->ip = pop(w); w->sr[CS] = pop(w); w->cyc -= 4; break;
-    case 0xCC: int_call(w, 3); break;
-    case 0xCD: int_call(w, fetch8(w)); break;
-    case 0xCE: if (w->of) int_call(w, 4); break;
-    case 0xCF: w->ip = pop(w); w->sr[CS] = pop(w); setf(w, pop(w)); w->cyc -= 4; break;
-    case 0xD4: { uint8_t b = fetch8(w); if (!b) { int_call(w, 0); break; }
-        uint8_t al = w->r[AX] & 0xFF; w->r[AX] = ((al / b) << 8) | (al % b); szp(w, w->r[AX] & 0xFF, 0); break; }
-    case 0xD5: { uint8_t b = fetch8(w); uint8_t al = (w->r[AX] & 0xFF) + ((w->r[AX] >> 8) * b);
-        w->r[AX] = al; szp(w, al, 0); break; }
-    case 0xD6: case 0xD7: *r8p(w, 0) = rd8(w, phys(w, w->ovr >= 0 ? w->ovr : DS, (uint16_t)(w->r[BX] + (w->r[AX] & 0xFF)))); break;
-    case 0xD8: case 0xD9: case 0xDA: case 0xDB: case 0xDC: case 0xDD: case 0xDE: case 0xDF: modrm(w); break;
-    case 0xE0: case 0xE1: case 0xE2: case 0xE3: {
-        int8_t d = fetch8(w); int take;
-        if (op == 0xE3) take = w->r[CX] == 0;
-        else {
-            w->r[CX]--; take = w->r[CX] != 0;
-            if (op == 0xE0) take = take && !w->zf; else if (op == 0xE1) take = take && w->zf;
+        int wide = op & 1; modrm(w, c);
+        uint32_t v = rm_get(w, c, wide);
+        int cnt = (op <= 0xC1) ? fetch8(w, c) : (op & 2) ? (c->r[CX] & 0xFF) : 1;
+        uint32_t r;
+        /* operacion constante en cada rama: el bucle de shiftop pierde su switch interno */
+        switch (c->reg) {
+        case 0: r = shiftop(w, c, 0, v, cnt, wide); break;
+        case 1: r = shiftop(w, c, 1, v, cnt, wide); break;
+        case 2: r = shiftop(w, c, 2, v, cnt, wide); break;
+        case 3: r = shiftop(w, c, 3, v, cnt, wide); break;
+        case 4: r = shiftop(w, c, 4, v, cnt, wide); break;
+        case 5: r = shiftop(w, c, 5, v, cnt, wide); break;
+        case 6: r = shiftop(w, c, 6, v, cnt, wide); break;
+        default: r = shiftop(w, c, 7, v, cnt, wide); break;
         }
-        if (take) { w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); } break; }
-    case 0xE4: *r8p(w, 0) = in8(w, fetch8(w)); break;
-    case 0xE5: { uint8_t p = fetch8(w); w->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
-    case 0xE6: ws_out(w, fetch8(w), w->r[AX] & 0xFF); break;
-    case 0xE7: { uint8_t p = fetch8(w); ws_out(w, p, w->r[AX] & 0xFF); ws_out(w, p + 1, w->r[AX] >> 8); break; }
-    case 0xE8: { int16_t d = fetch16(w); push(w, w->ip); w->ip += d; w->cyc -= 3; break; }
-    case 0xE9: { int16_t d = fetch16(w); w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); break; }
-    case 0xEA: { uint16_t o = fetch16(w), s = fetch16(w); w->ip = o; w->sr[CS] = s; w->cyc -= 4; break; }
-    case 0xEB: { int8_t d = fetch8(w); w->ip += d; w->cyc -= 3; if (d < 0) idle_check(w); break; }
-    case 0xEC: *r8p(w, 0) = in8(w, w->r[DX] & 0xFF); break;
-    case 0xED: { uint8_t p = w->r[DX]; w->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
-    case 0xEE: ws_out(w, w->r[DX] & 0xFF, w->r[AX] & 0xFF); break;
-    case 0xEF: { uint8_t p = w->r[DX]; ws_out(w, p, w->r[AX] & 0xFF); ws_out(w, p + 1, w->r[AX] >> 8); break; }
-    case 0xF4: w->halted = 1; break;
-    case 0xF5: w->cf ^= 1; break;
+        rm_set(w, c, wide, r);
+        c->cyc -= cnt & 0x1F; break; }
+    case 0xC2: { uint16_t n = fetch16(w, c); c->ip = pop(w, c); c->r[SP] += n; c->cyc -= 3; break; }
+    case 0xC3: c->ip = pop(w, c); c->cyc -= 3; break;
+    case 0xC4: case 0xC5: { modrm(w, c); c->r[c->reg] = rd16s(w, c, c->easeg, c->ea);
+        c->sr[op == 0xC4 ? ES : DS] = rd16s(w, c, c->easeg, c->ea + 2); break; }
+    case 0xC6: case 0xC7: { int wide = op & 1; modrm(w, c); rm_set(w, c, wide, wide ? fetch16(w, c) : fetch8(w, c)); break; }
+    case 0xC8: { uint16_t sz = fetch16(w, c); int lvl = fetch8(w, c) & 31;
+        push(w, c, c->r[BP]); uint16_t fp = c->r[SP];
+        for (int i = 1; i < lvl; i++) { c->r[BP] -= 2; push(w, c, rd16s(w, c, SS, c->r[BP])); }
+        if (lvl) push(w, c, fp);
+        c->r[BP] = fp; c->r[SP] -= sz; break; }
+    case 0xC9: c->r[SP] = c->r[BP]; c->r[BP] = pop(w, c); break;
+    case 0xCA: { uint16_t n = fetch16(w, c); c->ip = pop(w, c); c->sr[CS] = pop(w, c); c->r[SP] += n; c->cyc -= 4; break; }
+    case 0xCB: c->ip = pop(w, c); c->sr[CS] = pop(w, c); c->cyc -= 4; break;
+    case 0xCC: int_call(w, c, 3); break;
+    case 0xCD: int_call(w, c, fetch8(w, c)); break;
+    case 0xCE: if (c->of) int_call(w, c, 4); break;
+    case 0xCF: c->ip = pop(w, c); c->sr[CS] = pop(w, c); setf(w, c, pop(w, c)); c->cyc -= 4; c->chk = 1; break;
+    case 0xD4: { uint8_t b = fetch8(w, c); if (!b) { int_call(w, c, 0); break; }
+        uint8_t al = c->r[AX] & 0xFF; c->r[AX] = ((al / b) << 8) | (al % b); szp(w, c, c->r[AX] & 0xFF, 0); break; }
+    case 0xD5: { uint8_t b = fetch8(w, c); uint8_t al = (c->r[AX] & 0xFF) + ((c->r[AX] >> 8) * b);
+        c->r[AX] = al; szp(w, c, al, 0); break; }
+    case 0xD6: case 0xD7: set8(c, 0, rd8(w, phys(w, c, c->ovr >= 0 ? c->ovr : DS, (uint16_t)(c->r[BX] + (c->r[AX] & 0xFF))))); break;
+    case 0xD8: case 0xD9: case 0xDA: case 0xDB: case 0xDC: case 0xDD: case 0xDE: case 0xDF: modrm(w, c); break;
+    case 0xE0: case 0xE1: case 0xE2: case 0xE3: {
+        int8_t d = fetch8(w, c); int take;
+        if (op == 0xE3) take = c->r[CX] == 0;
+        else {
+            c->r[CX]--; take = c->r[CX] != 0;
+            if (op == 0xE0) take = take && !c->zf; else if (op == 0xE1) take = take && c->zf;
+        }
+        if (take) { c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); } break; }
+    case 0xE4: set8(c, 0, in8(w, fetch8(w, c))); break;
+    case 0xE5: { uint8_t p = fetch8(w, c); c->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
+    case 0xE6: ws_out(w, fetch8(w, c), c->r[AX] & 0xFF); c->chk = 1; break;
+    case 0xE7: { uint8_t p = fetch8(w, c); ws_out(w, p, c->r[AX] & 0xFF); ws_out(w, p + 1, c->r[AX] >> 8); c->chk = 1; break; }
+    case 0xE8: { int16_t d = fetch16(w, c); push(w, c, c->ip); c->ip += d; c->cyc -= 3; break; }
+    case 0xE9: { int16_t d = fetch16(w, c); c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); break; }
+    case 0xEA: { uint16_t o = fetch16(w, c), s = fetch16(w, c); c->ip = o; c->sr[CS] = s; c->cyc -= 4; break; }
+    case 0xEB: { int8_t d = fetch8(w, c); c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); break; }
+    case 0xEC: set8(c, 0, in8(w, c->r[DX] & 0xFF)); break;
+    case 0xED: { uint8_t p = c->r[DX]; c->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
+    case 0xEE: ws_out(w, c->r[DX] & 0xFF, c->r[AX] & 0xFF); c->chk = 1; break;
+    case 0xEF: { uint8_t p = c->r[DX]; ws_out(w, p, c->r[AX] & 0xFF); ws_out(w, p + 1, c->r[AX] >> 8); c->chk = 1; break; }
+    case 0xF4: c->halted = 1; c->chk = 1; break;
+    case 0xF5: c->cf ^= 1; break;
     case 0xF6: case 0xF7: {
-        int wide = op & 1; modrm(w);
-        uint32_t v = rm_get(w, wide);
-        switch (w->reg) {
-        case 0: case 1: alu(w, 4, v, wide ? fetch16(w) : fetch8(w), wide); break;
-        case 2: rm_set(w, wide, ~v); break;
-        case 3: rm_set(w, wide, alu(w, 5, 0, v, wide)); w->cf = (v & (wide ? 0xFFFF : 0xFF)) != 0; break;
-        case 4: do_mul(w, wide, 0, v); break;
-        case 5: do_mul(w, wide, 1, v); break;
-        case 6: do_div(w, wide, 0, v); break;
-        default: do_div(w, wide, 1, v); break;
+        int wide = op & 1; modrm(w, c);
+        uint32_t v = rm_get(w, c, wide);
+        switch (c->reg) {
+        case 0: case 1: alu(w, c, 4, v, wide ? fetch16(w, c) : fetch8(w, c), wide); break;
+        case 2: rm_set(w, c, wide, ~v); break;
+        case 3: rm_set(w, c, wide, alu(w, c, 5, 0, v, wide)); c->cf = (v & (wide ? 0xFFFF : 0xFF)) != 0; break;
+        case 4: do_mul(w, c, wide, 0, v); break;
+        case 5: do_mul(w, c, wide, 1, v); break;
+        case 6: do_div(w, c, wide, 0, v); break;
+        default: do_div(w, c, wide, 1, v); break;
         }
         break; }
-    case 0xF8: w->cf = 0; break;
-    case 0xF9: w->cf = 1; break;
-    case 0xFA: w->iff = 0; break;
-    case 0xFB: w->iff = 1; break;
-    case 0xFC: w->df = 0; break;
-    case 0xFD: w->df = 1; break;
-    case 0xFE: { modrm(w); uint32_t v = rm_get(w, 0); int c = w->cf;
-        if (w->reg == 0) rm_set(w, 0, alu(w, 0, v, 1, 0)); else rm_set(w, 0, alu(w, 5, v, 1, 0));
-        w->cf = c; break; }
+    case 0xF8: c->cf = 0; break;
+    case 0xF9: c->cf = 1; break;
+    case 0xFA: c->iff = 0; break;
+    case 0xFB: c->iff = 1; c->chk = 1; break;
+    case 0xFC: c->df = 0; break;
+    case 0xFD: c->df = 1; break;
+    case 0xFE: { modrm(w, c); uint32_t v = rm_get(w, c, 0); int k = c->cf;
+        if (c->reg == 0) rm_set(w, c, 0, alu(w, c, 0, v, 1, 0)); else rm_set(w, c, 0, alu(w, c, 5, v, 1, 0));
+        c->cf = k; break; }
     case 0xFF: {
-        modrm(w);
-        switch (w->reg) {
-        case 0: { uint32_t v = rm_get(w, 1); int c = w->cf; rm_set(w, 1, alu(w, 0, v, 1, 1)); w->cf = c; break; }
-        case 1: { uint32_t v = rm_get(w, 1); int c = w->cf; rm_set(w, 1, alu(w, 5, v, 1, 1)); w->cf = c; break; }
-        case 2: { uint16_t t = rm_get(w, 1); push(w, w->ip); w->ip = t; w->cyc -= 3; break; }
-        case 3: if (w->mod != 3) { uint16_t o = rd16s(w, w->easeg, w->ea), s = rd16s(w, w->easeg, w->ea + 2);
-                push(w, w->sr[CS]); push(w, w->ip); w->ip = o; w->sr[CS] = s; w->cyc -= 4; } break;
-        case 4: w->ip = rm_get(w, 1); w->cyc -= 3; break;
-        case 5: if (w->mod != 3) { w->ip = rd16s(w, w->easeg, w->ea); w->sr[CS] = rd16s(w, w->easeg, w->ea + 2); w->cyc -= 4; } break;
-        default: push(w, rm_get(w, 1)); break;
+        modrm(w, c);
+        switch (c->reg) {
+        case 0: { uint32_t v = rm_get(w, c, 1); int k = c->cf; rm_set(w, c, 1, alu(w, c, 0, v, 1, 1)); c->cf = k; break; }
+        case 1: { uint32_t v = rm_get(w, c, 1); int k = c->cf; rm_set(w, c, 1, alu(w, c, 5, v, 1, 1)); c->cf = k; break; }
+        case 2: { uint16_t t = rm_get(w, c, 1); push(w, c, c->ip); c->ip = t; c->cyc -= 3; break; }
+        case 3: if (c->mod != 3) { uint16_t o = rd16s(w, c, c->easeg, c->ea), s = rd16s(w, c, c->easeg, c->ea + 2);
+                push(w, c, c->sr[CS]); push(w, c, c->ip); c->ip = o; c->sr[CS] = s; c->cyc -= 4; } break;
+        case 4: c->ip = rm_get(w, c, 1); c->cyc -= 3; break;
+        case 5: if (c->mod != 3) { c->ip = rd16s(w, c, c->easeg, c->ea); c->sr[CS] = rd16s(w, c, c->easeg, c->ea + 2); c->cyc -= 4; } break;
+        default: push(w, c, rm_get(w, c, 1)); break;
         }
         break; }
     default:
 #ifdef WS_TRACE
-        fprintf(stderr, "OPCODE NO IMPLEMENTADO %02X en %04X:%04X\n", op, w->sr[CS], (uint16_t)(w->ip - 1));
+        fprintf(stderr, "OPCODE NO IMPLEMENTADO %02X en %04X:%04X\n", op, c->sr[CS], (uint16_t)(c->ip - 1));
 #endif
         break;
     }
@@ -1341,11 +1406,9 @@ static void rom_setup(ws_t *w, uint32_t p) {
 void ws_reset(ws_t *w) {
     memset(w->iram, 0, sizeof w->iram);
     memset(w->io, 0, sizeof w->io);
-    memset(w->sr, 0, sizeof w->sr);
-    memset(w->r, 0, sizeof w->r);
-    w->sr[CS] = 0xFFFF; w->ip = 0;
-    w->cf = w->pf = w->af = w->zf = w->sf = w->of = w->df = w->iff = w->tf = 0;
-    w->halted = 0; w->cyc = 0; w->line = 0; w->irq_status = 0;
+    memset(&w->c, 0, sizeof w->c);
+    w->c.sr[CS] = 0xFFFF; w->c.ip = 0;
+    w->cyc_debt = 0; w->line = 0; w->irq_status = 0;
     w->io[0xC0] = w->io[0xC1] = w->io[0xC2] = w->io[0xC3] = 0xFF;
     w->io[0xA0] = w->color ? 0x87 : 0x85;
     w->io[0x14] = 1;     /* la BIOS deja el LCD encendido */
@@ -1484,24 +1547,40 @@ uint64_t ws_prof_acc[4];
 #else
 #define PT(v)
 #endif
+/* La CPU durante una linea. El estado se copia a una variable local (cc) y vuelve a w->c al final: dentro del bucle
+ * todo el interprete esta inlineado y nada recibe &cc, asi gcc puede tenerlo en registros/pila sin releerlo. */
+static void __attribute__((noinline)) cpu_line(ws_t *w) {
+    cpu_t cc = w->c, *c = &cc;
+    c->cyc += LINE_CYCLES;
+    c->chk = 1;
+    for (;;) {
+        /* IRQ, HLT y ciclos de GDMA solo pueden cambiar con OUT/STI/POPF/IRET/HLT (que ponen chk) o entre lineas:
+         * mismo orden que comprobandolo antes de cada instruccion, sin pagarlo en todas. */
+        if (__builtin_expect(c->chk, 0)) {
+            c->chk = 0;
+            c->cyc -= w->cyc_debt; w->cyc_debt = 0;               /* GDMA lanzado por un OUT */
+            if (c->cyc <= 0) break;
+            uint8_t pend = w->irq_status & w->io[0xB2];
+            if (pend && c->iff) {
+                int bit = 7;
+                while (!(pend & (1 << bit))) bit--;
+                c->halted = 0;
+                int_call(w, c, (w->io[0xB0] & 0xF8) + bit);
+                c->cyc -= 20;
+            }
+            if (c->halted) { c->cyc = 0; break; }
+        } else if (c->cyc <= 0) break;
+        cpu_step(w, c);
+    }
+    w->c = cc;
+}
+
 static void run_line(ws_t *w, int l) {
     w->line = l;
     if (l == 144) { raise_irq(w, 6); vb_tick(w); }
     if (l == w->io[0x03]) raise_irq(w, 4);
     PT(p0);
-    w->cyc += LINE_CYCLES;
-    while (w->cyc > 0) {
-        uint8_t pend = w->irq_status & w->io[0xB2];
-        if (pend && w->iff) {
-            int bit = 7;
-            while (!(pend & (1 << bit))) bit--;
-            w->halted = 0;
-            int_call(w, (w->io[0xB0] & 0xF8) + bit);
-            w->cyc -= 20;
-        }
-        if (w->halted) { w->cyc = 0; break; }
-        cpu_step(w);
-    }
+    cpu_line(w);
     PT(p1);
     if (l < WS_H && !w->skip_render) { if (w->scene_on) scene_line(w, l); else render_line(w, l); }
     PT(p2);
@@ -1538,22 +1617,25 @@ uint8_t *ws_sram(ws_t *w) { return w->sram; }
 size_t ws_sram_size(const ws_t *w) { (void)w; return sizeof w->sram; }
 void ws_poke(ws_t *w, uint32_t a, uint8_t v) { wr8(w, a, v); }
 uint8_t ws_peek(ws_t *w, uint32_t a) { return rd8(w, a); }
-uint16_t ws_reg(const ws_t *w, int i) { return w->r[i]; }
+uint16_t ws_reg(const ws_t *w, int i) { return w->c.r[i]; }
 
 /* ---------------------------------------------------------------- API de test */
 
-uint16_t ws_flags(const ws_t *w) { return 0xF002 | w->cf | (w->pf << 2) | (w->af << 4) | (w->zf << 6) | (w->sf << 7) | (w->tf << 8) | (w->iff << 9) | (w->df << 10) | (w->of << 11); }
+uint16_t ws_flags(const ws_t *w) { cpu_t cc = w->c; return getf((ws_t *)w, &cc); }
 
 /* Ejecuta UNA instruccion (con sus prefijos) colocada en 0000:0100 con los registros dados. */
 void ws_test_run(ws_t *w, const uint8_t *code, int n, uint16_t regs[8], uint16_t *flags) {
+    cpu_t cc, *c = &cc;
     for (int i = 0; i < n; i++) w->iram[0x100 + i] = code[i];
-    for (int i = 0; i < 8; i++) w->r[i] = regs[i];
-    for (int i = 0; i < 4; i++) w->sr[i] = 0;
-    w->ip = 0x100; w->halted = 0; w->cyc = 0;
-    setf(w, *flags);
-    cpu_step(w);
-    for (int i = 0; i < 8; i++) regs[i] = w->r[i];
-    *flags = getf(w);
+    cc = w->c;
+    for (int i = 0; i < 8; i++) c->r[i] = regs[i];
+    for (int i = 0; i < 4; i++) c->sr[i] = 0;
+    c->ip = 0x100; c->halted = 0; c->cyc = 0;
+    setf(w, c, *flags);
+    cpu_step(w, c);
+    for (int i = 0; i < 8; i++) regs[i] = c->r[i];
+    *flags = getf(w, c);
+    w->c = cc;
 }
 
 uint64_t ws_icount(const ws_t *w) { return w->icount; }

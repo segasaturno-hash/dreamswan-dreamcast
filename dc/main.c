@@ -162,7 +162,12 @@ static int run_game(void) {
         if (next + 4 * frame_us < now) next = now;
         if (!due) { present(0); audio_poll(); stats_tick(timer_us_gettime64()); continue; }   /* vsync sin frame nuevo */
 
+#ifdef WSDC_REPLAY
+        /* misma secuencia de botones que tests/regress.c y dc/bench.c, por frame emulado (medidas repetibles) */
+        { extern uint16_t bench_script(int f); static int fr; ws_set_input(g_ws, bench_script(fr)); fr += due; }
+#else
         ws_set_input(g_ws, input_to_ws(&pad, gpu_rotation(), g_set.swap_ab));
+#endif
         for (int i = 0; i < due - 1; i++) {            /* frames intermedios: se emulan sin render */
             ws_set_skip_render(g_ws, 1);
             ws_run_frame(g_ws);
@@ -178,7 +183,7 @@ static int run_game(void) {
     }
 }
 
-#ifdef WS_DCPROF
+#if defined(WS_DCPROF)
 /* Calibracion: 10 M vueltas de "dt; bf" (2 ciclos por vuelta en una SH4 real a 200 MHz = 100 ms). */
 static void calibrate(void) {
     uint64_t a = timer_us_gettime64();
@@ -186,6 +191,20 @@ static void calibrate(void) {
     __asm__ volatile("1: dt %0\n\tbf 1b" : "+r"(n) : : "t");
     uint64_t b = timer_us_gettime64();
     printf("[cal] 10M vueltas dt/bf: %llu us (SH4 real ~100000)\n", (unsigned long long)(b - a));
+    static volatile uint32_t mem[8];
+    uint32_t t, *pm = (uint32_t *)mem;
+    n = 10000000; a = timer_us_gettime64();
+    __asm__ volatile("1: mov.l @%1,%2\n\tadd #1,%2\n\tdt %0\n\tbf 1b" : "+r"(n), "+r"(pm), "=&r"(t) : : "t", "memory");
+    b = timer_us_gettime64();
+    printf("[cal] 10M vueltas carga+add+dt/bf: %llu us\n", (unsigned long long)(b - a));
+    n = 10000000; a = timer_us_gettime64();
+    __asm__ volatile("1: mov.l %2,@%1\n\tadd #1,%2\n\tdt %0\n\tbf 1b" : "+r"(n), "+r"(pm), "+r"(t) : : "t", "memory");
+    b = timer_us_gettime64();
+    printf("[cal] 10M vueltas escritura+add+dt/bf: %llu us\n", (unsigned long long)(b - a));
+    n = 10000000; a = timer_us_gettime64();
+    __asm__ volatile("1: add #1,%2\n\tadd #1,%2\n\tadd #1,%2\n\tadd #1,%2\n\tdt %0\n\tbf 1b" : "+r"(n), "+r"(pm), "+r"(t) : : "t");
+    b = timer_us_gettime64();
+    printf("[cal] 10M vueltas 4 add+dt/bf: %llu us\n", (unsigned long long)(b - a));
 }
 #endif
 
@@ -193,6 +212,9 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
 #ifdef WS_DCPROF
     calibrate();
+#endif
+#ifdef WSDC_BENCH
+    { extern void bench_main(void); bench_main(); for (;;) thd_sleep(1000); }
 #endif
     gpu_init();                    /* inicia la PVR con sus parametros propios (no llamar a pvr_init_defaults) */
     gpu_set_view(g_set.view);

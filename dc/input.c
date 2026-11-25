@@ -18,9 +18,11 @@
 /* Prueba automatica en Flycast (sin nadie al mando): botones por tiempo desde el arranque. */
 static void autotest(pad_t *p) {
     uint32_t t = (uint32_t)timer_ms_gettime64();
+#ifdef WSDC_REPLAY
+    if (t > 4000) return;              /* con repeticion por frames solo se automatiza el explorador */
+#endif
     static const struct { uint32_t t0, t1, b; int lt, rt; } s[] = {
-        { 2500, 2600, CONT_DPAD_DOWN, 0, 0 },          /* explorador: ".." -> game.ws */
-        { 3000, 3100, CONT_A, 0, 0 },                  /* abrir */
+        { 3000, 3100, CONT_A, 0, 0 },                  /* explorador: abrir lo seleccionado (la primera ROM o carpeta) */
         { 9000, 9100, CONT_START, 0, 0 }, { 13000, 13100, CONT_START, 0, 0 },
         { 17000, 17100, CONT_START, 0, 0 }, { 21000, 21100, CONT_START, 0, 0 },
         { 22000, 25800, CONT_DPAD_RIGHT, 0, 0 },
@@ -33,8 +35,9 @@ static void autotest(pad_t *p) {
     };
     for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++)
         if (t >= s[i].t0 && t < s[i].t1) { p->held |= s[i].b; if (s[i].lt) p->ltrig = s[i].lt; if (s[i].rt) p->rtrig = s[i].rt; }
-    if (t > 22000 && (t / 300) % 3 == 0) p->held |= CONT_A;   /* saltar/atacar de vez en cuando */
-    if (t > 22000 && (t / 450) % 4 == 1) p->held |= CONT_X;
+    int menu = t >= 25500 && t < 30300;                           /* menu de pausa abierto: nada de A/X automaticos */
+    if (t > 22000 && !menu && (t / 300) % 3 == 0) p->held |= CONT_A;   /* saltar/atacar de vez en cuando */
+    if (t > 22000 && !menu && (t / 450) % 4 == 1) p->held |= CONT_X;
 }
 #endif
 
