@@ -40,6 +40,27 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-25 (3): primer juego de WonderSwan COLOR - Riviera (8 MB, color, SRAM 0x02) - a velocidad completa
+ROM en ~/wsdc_roms/riviera.wsc (no va al repo). GDI de prueba con los dos juegos: disc2.sh (scratchpad) / make-disc.sh.
+- CPU: Riviera gastaba el 58 % en `inc word [02E4] ; test byte [0315],1 ; jnz` (contador aleatorio esperando al vblank,
+  en 2031:2). `counter_loop` (core/ws.c) salta ese patron de forma exacta: 11.761 -> 5.765 instr/frame, hashes iguales.
+- Escena: cambios de paleta a mitad de frame -> segunda paleta en los bancos 32-63 de la PVR (palB, banda.palset).
+  Un cambio por frame va entero por la PVR; dos o mas siguen cayendo a software (pasa en un tramo con fundidos).
+- Escena: en color, refresh_pal solo compara los 512 bytes de paleta si se escribio en 0xFE00-0xFFFF (bit2 de dpage).
+- FALLO DE EMULACION CORREGIDO (el usuario confirmo con una captura real que las franjas son negras): el color 0 de la
+  capa BG tambien es transparente (color: todas las paletas; mono: 4-7 y 12-15) y deja ver el color de fondo (0x01).
+  Riviera usa magenta como color 0 y en un barrido de transicion salian franjas magenta. BG ahora va en la lista PT.
+  Makaimura no cambia (su hash de software sigue igual).
+- Flycast, Riviera con WSDC_REPLAY: 75 FPS, 58-60 img, CPU 47-63 %, escena ~0,5 ms, 0 huecos de audio. Carga 8 MB en 4,3 s.
+- Hashes nuevos (tests/regress.c, 3000 frames): Makaimura software 5688f41a (igual), escena 441c58c8; Riviera software
+  3ff9a460 audio 12e49acf regs c9576ee4, escena 0f92def0. PVR vs software (test_gpu, GPU_SCRIPT=1, 3000 frames): 0 px en
+  los dos.
+- Herramientas: tests/inspect.c (estado de video + PPM en el frame N), WS_IPHIST (direcciones mas ejecutadas),
+  test_gpu GPU_SCRIPT=1 / GPU_MAGENTA=1, WSDC_PICK2 (la prueba automatica abre la 2a ROM de la carpeta).
+PENDIENTE (anotado a peticion del usuario): decodificacion cacheada por bloques o recompilador V30->SH4 para el
+siguiente salto de CPU; varios cambios de paleta por frame (fundidos linea a linea) en hardware; guardar SRAM/EEPROM
+en la VMU (Riviera guarda en SRAM); probar en consola real.
+
 ## 2026-11-25 (2): nucleo mas rapido (commit 998c94a), todo con hashes identicos y 23.636 vectores OK
 Herramientas: `dc/bench.c` (EXTRA="-DWSDC_BENCH [-DWS_DCPROF] [-DWS_PROFILE]"): en la Dreamcast ejecuta /rd/game.ws 3000
 frames con los botones de tests/regress.c, saca tiempos por tramos y LOS MISMOS HASHES que el PC (1868f007 / 6d4170bc: la
