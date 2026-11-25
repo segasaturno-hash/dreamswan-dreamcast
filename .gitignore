@@ -3,3 +3,8 @@
 tests/vectors.txt
 romdisk.img
 romdisk_dir/
+*.ws
+*.wsc
+*.gdi
+*.iso
+*.raw
