@@ -633,6 +633,9 @@ AI void cpu_step(ws_t *w, cpu_t *c) {
 #ifdef WS_OPHIST
     { extern uint64_t ws_ophist[256]; ws_ophist[op]++; }
 #endif
+#ifdef WS_IPHIST
+    { extern uint32_t ws_iphist[1 << 20]; ws_iphist[(((uint32_t)c->sr[CS] << 4) + c->ip - 1) & 0xFFFFF]++; }
+#endif
 
     /* Grupo ALU 0x00-0x3F (formas 0-5): un caso por opcode con la operacion y el ancho constantes, asi alu() se
      * reduce a lo justo (sin switch interno ni calculo de acarreo de entrada donde no hace falta). */

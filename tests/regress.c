@@ -11,6 +11,9 @@
 #ifdef WS_OPHIST
 extern uint64_t ws_ophist[256];
 #endif
+#ifdef WS_IPHIST
+uint32_t ws_iphist[1 << 20];
+#endif
 
 static uint32_t fnv(uint32_t h, const void *p, size_t n) {
     const uint8_t *b = p;
@@ -90,6 +93,17 @@ int main(int argc, char **argv) {
     printf(", %.0f instr/frame", (double)ws_icount(w) / frames);
 #endif
     printf("\n");
+#ifdef WS_IPHIST
+    /* direcciones mas ejecutadas con sus bytes (ojo: el opcode se cuenta en su direccion tras los prefijos) */
+    for (int k = 0; k < 12; k++) {
+        uint32_t best = 0;
+        for (uint32_t a = 1; a < (1u << 20); a++) if (ws_iphist[a] > ws_iphist[best]) best = a;
+        printf("  %05X x%u :", best, ws_iphist[best]);
+        for (int b = 0; b < 6; b++) printf(" %02X", ws_peek(w, best + b));
+        printf("\n");
+        ws_iphist[best] = 0;
+    }
+#endif
 #ifdef WS_OPHIST
     uint64_t tot = 0; for (int i = 0; i < 256; i++) tot += ws_ophist[i];
     for (int k = 0; k < 30; k++) {
