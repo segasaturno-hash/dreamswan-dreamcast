@@ -92,7 +92,15 @@ typedef struct {
 } stats_t;
 static stats_t st;
 
+static uint64_t g_hint_until;          /* aviso "manten START" al empezar un juego */
+
 static void draw_osd(void) {
+    if (timer_us_gettime64() < g_hint_until) {
+        const char *h = "Menú: mantén START (o L+R+START)";
+        int w = osd_text_w(h);
+        osd_rect(320 - w / 2 - 10, 438, 320 + w / 2 + 10, 438 + OSD_CH + 6, 0xB0000000);
+        osd_text_c(320, 441, 0xFFFFFFFF, h);
+    }
     if (!g_set.show_fps) return;
     int w = osd_text_w(st.line);
     osd_rect(8, 6, 8 + w + 12, 6 + OSD_CH + 4, 0x90000000);
@@ -142,9 +150,16 @@ static int run_game(void) {
     strcpy(st.line, "...");
     pad_t pad;
     int vertical = ws_is_vertical(g_ws);
+    int st_frames = 0, st_tap = 0;      /* START: corto = START del juego (al soltar), largo = menu */
+    g_hint_until = timer_us_gettime64() + 5000000;
     for (;;) {
         input_read(&pad);
-        if (input_menu_combo(&pad)) {
+        int start_now = pad.present && (pad.held & CONT_START);
+        int long_start = 0;
+        if (start_now) { if (++st_frames >= 45) { long_start = 1; st_frames = 0; } }   /* ~0,75 s */
+        else { if (st_frames > 0) st_tap = 6; st_frames = 0; }
+        if (input_menu_combo(&pad) || long_start) {
+            st_frames = 0; st_tap = 0; g_hint_until = 0;
             audio_pause(1);
             int r = ui_pause(g_ws, vertical);
             audio_pause(0);
@@ -166,7 +181,12 @@ static int run_game(void) {
         /* misma secuencia de botones que tests/regress.c y dc/bench.c, por frame emulado (medidas repetibles) */
         { extern uint16_t bench_script(int f); static int fr; ws_set_input(g_ws, bench_script(fr)); fr += due; }
 #else
-        ws_set_input(g_ws, input_to_ws(&pad, gpu_rotation(), g_set.swap_ab));
+        {
+            /* START no pasa directo: si se mantiene es el menu. Una pulsacion corta llega al juego al soltar (6 frames). */
+            uint16_t k = input_to_ws(&pad, gpu_rotation(), g_set.swap_ab) & ~WS_START;
+            if (st_tap > 0) { k |= WS_START; st_tap--; }
+            ws_set_input(g_ws, k);
+        }
 #endif
         for (int i = 0; i < due - 1; i++) {            /* frames intermedios: se emulan sin render */
             ws_set_skip_render(g_ws, 1);
