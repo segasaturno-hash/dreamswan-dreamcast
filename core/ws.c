@@ -140,7 +140,7 @@ AI void wr8(ws_t *w, uint32_t a, uint8_t v) {
     w->side++;
     if (s < 2) {
         w->segp[s][a & 0xFFFF] = v;
-        w->dpage[(a >> 8) & 255] |= (uint8_t)(!s * 3);   /* bit0: tiles, bit1: mapas/OAM */
+        w->dpage[(a >> 8) & 255] |= (uint8_t)(!s * 7);   /* bit0: tiles, bit1: mapas/OAM, bit2: paleta (0xFE00-0xFFFF) */
     }
 }
 AI uint32_t phys(ws_t *w, cpu_t *c, int seg, uint16_t off) { return ((uint32_t)c->sr[seg] << 4) + off; }
@@ -163,7 +163,7 @@ AI void wr16s(ws_t *w, cpu_t *c, int seg, uint16_t off, uint16_t v) {
         if (s < 2) {
             uint8_t *p = w->segp[s] + (a & 0xFFFF);
             p[0] = v & 0xFF; p[1] = v >> 8;
-            uint8_t m = (uint8_t)(!s * 3);
+            uint8_t m = (uint8_t)(!s * 7);
             w->dpage[(a >> 8) & 255] |= m;
             w->dpage[((a + 1) >> 8) & 255] |= m;
         }
@@ -434,7 +434,7 @@ AI void counter_loop(ws_t *w, cpu_t *c, int ds, int p) {
         v = dec ? v - (uint32_t)k : v + (uint32_t)k;
         q[0] = v & 0xFF;
         if (w1 == 2) q[1] = (v >> 8) & 0xFF;
-        uint8_t mk = (uint8_t)(!sg * 3);
+        uint8_t mk = (uint8_t)(!sg * 7);
         w->dpage[(a1 >> 8) & 255] |= mk;
         w->dpage[((a1 + w1 - 1) >> 8) & 255] |= mk;
     }
@@ -963,6 +963,10 @@ static uint16_t pal12(const ws_t *w, int pal, int c) {
 static int refresh_pal(ws_t *w) {
     if (w->color) {
         const uint8_t *p = w->iram + 0xFE00;
+        /* sin escrituras en las paginas de paleta desde la ultima vez, no puede haber cambiado (ahorra comparar
+         * 512 bytes en cada linea); ws_reset pone pvalid = 0 */
+        if (w->pvalid == 2 && !((w->dpage[0xFE] | w->dpage[0xFF]) & 4)) return 0;
+        w->dpage[0xFE] &= ~4; w->dpage[0xFF] &= ~4;
         if (w->pvalid == 2 && !memcmp(p, w->pshadow, 512)) return 0;
         memcpy(w->pshadow, p, 512);
         w->pvalid = 2;
@@ -1693,6 +1697,7 @@ size_t ws_sram_size(const ws_t *w) { (void)w; return sizeof w->sram; }
 void ws_poke(ws_t *w, uint32_t a, uint8_t v) { wr8(w, a, v); }
 uint8_t ws_peek(ws_t *w, uint32_t a) { return rd8(w, a); }
 uint16_t ws_reg(const ws_t *w, int i) { return w->c.r[i]; }
+uint8_t ws_port(const ws_t *w, uint8_t p) { return w->io[p]; }
 
 /* ---------------------------------------------------------------- API de test */
 

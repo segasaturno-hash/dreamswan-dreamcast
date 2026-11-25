@@ -127,6 +127,7 @@ void ws_poke(ws_t *w, uint32_t addr, uint8_t v);
 uint8_t ws_peek(ws_t *w, uint32_t addr);
 uint16_t ws_reg(const ws_t *w, int idx);   /* 0..7 = AX CX DX BX SP BP SI DI */
 void ws_out(ws_t *w, uint8_t port, uint8_t v);
+uint8_t ws_port(const ws_t *w, uint8_t port);   /* valor guardado de un puerto (depuracion) */
 uint16_t ws_flags(const ws_t *w);
 uint64_t ws_icount(const ws_t *w);   /* instrucciones ejecutadas (solo con -DWS_PROFILE) */
 void ws_test_run(ws_t *w, const uint8_t *code, int n, uint16_t regs[8], uint16_t *flags);

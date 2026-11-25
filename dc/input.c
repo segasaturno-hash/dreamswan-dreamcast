@@ -23,6 +23,10 @@ static void autotest(pad_t *p) {
 #endif
     static const struct { uint32_t t0, t1, b; int lt, rt; } s[] = {
         { 3000, 3100, CONT_A, 0, 0 },                  /* explorador: abrir lo seleccionado (la primera ROM o carpeta) */
+#ifdef WSDC_PICK2
+        { 3400, 3500, CONT_DPAD_DOWN, 0, 0 },          /* GDI con carpeta: bajar a la segunda ROM y abrirla */
+        { 3800, 3900, CONT_A, 0, 0 },
+#endif
         { 9000, 9100, CONT_START, 0, 0 }, { 13000, 13100, CONT_START, 0, 0 },
         { 17000, 17100, CONT_START, 0, 0 }, { 21000, 21100, CONT_START, 0, 0 },
         { 22000, 25800, CONT_DPAD_RIGHT, 0, 0 },

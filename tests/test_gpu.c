@@ -14,7 +14,21 @@
 #define TWIDTAB(x) ( (x&1)|((x&2)<<1)|((x&4)<<2)|((x&8)<<3)|((x&16)<<4)|((x&32)<<5)|((x&64)<<6)|((x&128)<<7)|((x&256)<<8)|((x&512)<<9) )
 #define TWIDOUT(x, y) ( TWIDTAB((y)) | (TWIDTAB((x)) << 1) )
 
+/* GPU_SCRIPT=1: la secuencia de botones de tests/regress.c (la misma que el banco y WSDC_REPLAY en la Dreamcast) */
+static uint16_t regress_script(int f) {
+    if (f % 300 >= 290 && f < 2400) return WS_START;
+    if (f < 1500) return 0;
+    uint16_t k = 0;
+    int p = (f / 40) % 8;
+    if (p < 5) k |= WS_X2; else if (p == 6) k |= WS_X4;
+    if ((f / 25) % 3 == 0) k |= WS_A;
+    if ((f / 33) % 4 == 1) k |= WS_B;
+    if ((f / 200) % 5 == 4) k |= WS_X1;
+    return k;
+}
+
 static uint16_t keys_for(int f) {
+    if (getenv("GPU_SCRIPT")) return regress_script(f);
     uint16_t k = 0;
     if ((f % 200) >= 100 && (f % 200) < 106) k |= WS_START;
     if ((f % 150) >= 70 && (f % 150) < 74) k |= WS_A;
@@ -124,6 +138,11 @@ static int compare_run(ws_t *A, ws_t *B, int frames, int rot, const char *label)
                 diff++;
             }
         if (diff) { bad_frames++; bad_px += diff; }
+        if (getenv("GPU_MAGENTA")) {                                       /* el software (referencia) pinta magenta puro? */
+            int mg = 0;
+            for (int y = 0; y < WS_H; y++) for (int x = 0; x < WS_W; x++) mg += ws_video(B)[y * WS_STRIDE + x] == 0xF81F;
+            if (mg) printf("frame %d: %d px magenta en el software (respaldo desde %d, paleta B %d)\n", fr, mg, sc->sw_from, sc->has_palB);
+        }
         ws_run_vblank(A); ws_run_vblank(B);
     }
     printf("%s rot %d, %d frames: %ld con diferencias (%ld px), %ld con atlas B, %ld con paleta B, %ld con respaldo, max %ld bandas, max %ld quads/frame, %d errores de API\n",
