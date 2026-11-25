@@ -133,6 +133,24 @@ static void pick_start(void) {
     g_cwd[0] = 0;
 }
 
+/* Disco de un solo juego: si en la raiz de /cd hay exactamente una ROM (y ninguna carpeta), su ruta. */
+int ui_single_rom(char *path, size_t n) {
+    DIR *d = opendir("/cd");
+    if (!d) return 0;
+    struct dirent *de;
+    int roms = 0, dirs = 0;
+    char name[200] = "";
+    while ((de = readdir(d))) {
+        if (de->d_name[0] == '.') continue;
+        if (de->d_type == DT_DIR) { dirs++; continue; }
+        if (is_rom(de->d_name)) { roms++; strncpy(name, de->d_name, sizeof name - 1); }
+    }
+    closedir(d);
+    if (roms != 1 || dirs) return 0;
+    snprintf(path, n, "/cd/%s", name);
+    return 1;
+}
+
 int ui_browser(char *path, size_t n, const ws_t *bg) {
     static int started, sel, top;
     if (!started) { pick_start(); started = 1; sel = (g_cwd[0] && g_nent > 1) ? 1 : 0; }

@@ -8,3 +8,4 @@ romdisk_dir/
 *.gdi
 *.iso
 *.raw
+build-kit/

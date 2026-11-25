@@ -1,0 +1,50 @@
+wsdc - emulador de WonderSwan / WonderSwan Color para Dreamcast
+===============================================================
+
+COMO SE USA
+1. Arrastra tu ROM de WonderSwan (.ws o .wsc) encima de CREAR-DISCO.bat
+   (tambien varias ROMs a la vez, o una carpeta con ROMs).
+2. Junto a la ROM aparece la carpeta "<nombre> - Dreamcast" con:
+   - <nombre>.cdi : graba esta imagen en un CD-R (ImgBurn, Alcohol 120%, DiscJuggler)
+                    y juega en tu Dreamcast real. Tambien vale para emuladores.
+   - GDI\         : copia esta carpeta a tu GDEMU, o abre disc.gdi en Flycast.
+3. Con una sola ROM el disco arranca el juego directamente. Con varias sale un explorador.
+
+No se incluye ninguna ROM: usa tus propias copias. El programa comprueba el SHA1
+de cada ROM y te avisa si no es la version probada, si es un volcado defectuoso
+([b1], [b2]...) o si lleva trainer ([t1], [t2]...).
+
+VERSIONES PROBADAS
+  Makaimura (J) [M].ws  (Makaimura for WonderSwan)
+    CRC32 00B31FBB
+    MD5   F06BEAFF2703728BAA8DDDC0DDEB7094
+    SHA1  5EAEAB859E5F647FAC354DAD285A311387EA126B
+  Riviera - Yakusoku no Chi Riviera (Japan).wsc
+    CRC32 2460B45A
+    MD5   3E62A6B6AF656FCAC225CD02446ACB9D
+    SHA1  A8F8D3EFC9B2D5741081E05F517D746EE5437F87
+
+MANDOS
+  Juegos horizontales: cruceta = cruceta X; stick o L+cruceta = cruceta Y;
+  A o Y = boton A; B o X = boton B; START = START.
+  Juegos verticales: cruceta = cruceta Y; stick y botones frontales = cruceta X;
+  L = boton B; R = boton A.
+  MENU: manten START un momento (o L+R+START): modo de video 240p / 480,
+  tamano de pantalla, intercambiar A/B, giro, contador de FPS, reiniciar,
+  cargar otra ROM.
+
+VIDEO
+  Arranca en 240p (320x240), ideal para televisores de tubo por RGB, componente o
+  compuesto. Con cable VGA usa el modo 480 desde el menu.
+
+LIMITACIONES
+  Aun no guarda partidas en la VMU. Probado en Flycast; en consola real puede ir mas
+  justo en las zonas con mas carga.
+
+CREDITOS Y LICENCIAS
+  wsdc: Alfonso "Ryo Suzuki" (SEGASaturno), con ayuda de Claude como asistente de
+  programacion. Nucleo de emulacion propio, escrito desde cero con la documentacion
+  publica de WSdev. Hecho con KallistiOS.
+  herramientas\cdi4dc.exe: img4dc de SiZiOUS / Kazade, licencia GNU GPL v3
+  (herramientas\img4dc-LICENSE.txt). Codigo fuente: https://github.com/Kazade/img4dc
+  (compilado para Windows sin cambios; solo se anade realpath(), ver cdi4dc_win_compat.c).

@@ -19,6 +19,8 @@ void ui_set_video(int lowres);
 /* Elige una ROM. bg = juego en pausa para el fondo (o NULL). Devuelve 1 con la ruta en path, 0 si se cancela
  * (B en la lista de unidades, solo si hay juego cargado). */
 int ui_browser(char *path, size_t n, const ws_t *bg);
+/* Disco con una sola ROM en la raiz (sin carpetas): devuelve 1 y su ruta, para arrancarla sin explorador. */
+int ui_single_rom(char *path, size_t n);
 
 enum { PM_CONTINUE, PM_RESET, PM_BROWSER, PM_EXIT };
 int ui_pause(const ws_t *ws, int vertical);

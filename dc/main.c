@@ -242,8 +242,14 @@ int main(int argc, char **argv) {
     if (g_set.lowres) { g_set.lowres = 0; ui_set_video(1); }   /* KOS arranca en 640x480: pasar a 240p */
     audio_init();
     char path[256];
+    int first = 1;
     for (;;) {
-        if (!ui_browser(path, sizeof path, g_ws)) {
+        int single = first && ui_single_rom(path, sizeof path);
+        first = 0;
+        if (single) {
+            /* disco de un solo juego (crear-disco.bat del kit): directo al juego; "Cargar otra ROM" abre el explorador */
+            if (!load_rom(path)) continue;
+        } else if (!ui_browser(path, sizeof path, g_ws)) {
             if (g_ws) { ui_wait_release(g_ws); audio_pause(0); }
         } else if (!load_rom(path)) {
             continue;
