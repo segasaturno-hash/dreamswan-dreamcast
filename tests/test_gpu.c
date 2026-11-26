@@ -138,6 +138,53 @@ static int compare_run(ws_t *A, ws_t *B, int frames, int rot, const char *label)
                 diff++;
             }
         if (diff) { bad_frames++; bad_px += diff; }
+        if (getenv("GPU_HASH")) {                                          /* hash por frame del software y de la PVR */
+            uint32_t hs = 2166136261u, hp = 2166136261u;
+            for (int y = 0; y < WS_H; y++) for (int x = 0; x < WS_W; x++) {
+                hs = (hs ^ ws_video(B)[y * WS_STRIDE + x]) * 16777619u; hp = (hp ^ img[y * WS_STRIDE + x]) * 16777619u;
+            }
+            printf("HASH %d sw %08x pvr %08x\n", fr, hs, hp);
+        }
+        if (diff && getenv("GPU_DIFFLOG")) {                               /* por frame: zona de la diferencia y escena */
+            int x0 = WS_W, y0 = WS_H, x1 = -1, y1 = -1;
+            for (int y = 0; y < WS_H; y++) for (int x = 0; x < WS_W; x++)
+                if (!drawn[y * WS_W + x] || img[y * WS_STRIDE + x] != ws_video(B)[y * WS_STRIDE + x]) {
+                    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+                }
+            printf("DIF frame %d: %d px en x %d-%d y %d-%d; bandas %d (y0:", fr, diff, x0, x1, y0, y1, sc->nbands);
+            for (int b = 0; b < sc->nbands; b++) printf(" %d", sc->band[b].y0);
+            printf("), tiles B %d, paleta B %d, respaldo desde %d\n", sc->ndirtyB, sc->has_palB, sc->sw_from);
+            if (getenv("GPU_DUMP") && atoi(getenv("GPU_DUMP")) == fr) {
+                int pri[2] = {0, 0};
+                for (int i = 0; i < sc->nspr; i++) pri[(sc->spr[i].flip & 4) != 0]++;
+                printf("sprites: %d detras del FG, %d delante\n", pri[0], pri[1]);
+                if (getenv("GPU_PX")) {                                    /* sprites que tocan un pixel "x,y" */
+                    int px, py; sscanf(getenv("GPU_PX"), "%d,%d", &px, &py);
+                    int base = (ws_port(B, 4) & 0x3F) << 9, first = ws_port(B, 5) & 127, cnt = ws_port(B, 6);
+                    printf("pixel (%d,%d): pvr=%04x sw=%04x; tabla %04X desde %d, %d sprites\n", px, py, img[py * WS_STRIDE + px], ws_video(B)[py * WS_STRIDE + px], base, first, cnt);
+                    for (int i = 0; i < cnt; i++) {
+                        int a = base + ((first + i) & 127) * 4;
+                        int attr = ws_peek(B, a) | (ws_peek(B, a + 1) << 8), sy = ws_peek(B, a + 2), sx = ws_peek(B, a + 3);
+                        int ry = (py - sy) & 255, rx = (px - sx) & 255;
+                        if (ry >= 8 || rx >= 8) continue;
+                        if (attr & 0x8000) ry = 7 - ry;
+                        if (attr & 0x4000) rx = 7 - rx;
+                        int t = attr & 0x1FF, lo = ws_peek(B, 0x2000 + t * 16 + ry * 2), hi = ws_peek(B, 0x2000 + t * 16 + ry * 2 + 1);
+                        int c = ((lo >> (7 - rx)) & 1) | (((hi >> (7 - rx)) & 1) << 1);
+                        printf("  sprite %d: attr %04X tile %d pal %d color %d prio %d\n", i, attr, t, 8 + ((attr >> 9) & 7), c, (attr >> 13) & 1);
+                    }
+                    printf("  paletas 8-15:"); for (int p = 0x30; p < 0x40; p++) printf(" %02X", ws_port(B, p)); printf("  tonos:"); for (int p = 0x1C; p < 0x20; p++) printf(" %02X", ws_port(B, p)); printf("\n");
+                }
+                FILE *o = fopen("/tmp/gpu_dump.ppm", "wb");
+                fprintf(o, "P6\n%d %d\n255\n", WS_W, WS_H * 2);
+                for (int k = 0; k < 2; k++) for (int y = 0; y < WS_H; y++) for (int x = 0; x < WS_W; x++) {
+                    uint16_t p = k ? ws_video(B)[y * WS_STRIDE + x] : img[y * WS_STRIDE + x];
+                    uint8_t rgb[3] = { (uint8_t)((p >> 11) << 3), (uint8_t)(((p >> 5) & 63) << 2), (uint8_t)((p & 31) << 3) };
+                    fwrite(rgb, 1, 3, o);
+                }
+                fclose(o);
+            }
+        }
         if (getenv("GPU_MAGENTA")) {                                       /* el software (referencia) pinta magenta puro? */
             int mg = 0;
             for (int y = 0; y < WS_H; y++) for (int x = 0; x < WS_W; x++) mg += ws_video(B)[y * WS_STRIDE + x] == 0xF81F;
@@ -153,6 +200,8 @@ static int compare_run(ws_t *A, ws_t *B, int frames, int rot, const char *label)
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "uso: %s rom.ws|--syn [frames] [rot]\n", argv[0]); return 2; }
     int frames = argc > 2 ? atoi(argv[2]) : 600, rot = argc > 3 ? atoi(argv[3]) : 0;
+    extern int ws_debug_layers;
+    if (getenv("GPU_SWLAYERS")) ws_debug_layers = atoi(getenv("GPU_SWLAYERS"));   /* capas del software (depuracion) */
     ws_t *A, *B;
     int syn = !strcmp(argv[1], "--syn");
     if (syn) { A = make_syn(); B = make_syn(); ws_set_scene_band_limit(A, 144); }

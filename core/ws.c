@@ -1104,7 +1104,7 @@ static void render_line(ws_t *w, int y) {
     for (int x = 0; x < WS_W; x++) line[x] = bgc;
     int m = w->color ? (w->io[0x60] & 0xE0) : 0;
     uint32_t trmask = w->color ? 0xFFFFu : 0xF0F0u;     /* paletas con color 0 transparente */
-    if (d & 3) memset(opq, 0, sizeof opq);
+    if (d) memset(opq, 0, sizeof opq);                 /* tambien con solo sprites: draw_sprites lo lee (logo de Bokan Densetsu) */
     if (d & 1) draw_layer(w, y, (w->io[0x07] & 0x0F) << 11, w->io[0x10], w->io[0x11], 0, m, trmask, line, opq);
     if (d & 2) draw_layer(w, y, ((w->io[0x07] >> 4) & 0x0F) << 11, w->io[0x12], w->io[0x13], 1, m, trmask, line, opq);
     if (d & 4) draw_sprites(w, y, m, trmask, line, opq);
@@ -1665,10 +1665,11 @@ static void __attribute__((noinline)) cpu_line(ws_t *w) {
             c->cyc -= w->cyc_debt; w->cyc_debt = 0;               /* GDMA lanzado por un OUT */
             if (c->cyc <= 0) break;
             uint8_t pend = w->irq_status & w->io[0xB2];
+            if (pend) c->halted = 0;            /* HLT despierta con cualquier IRQ habilitada aunque IF=0 (CLI+HLT:
+                                                 * Bakusou Dekatora Densetsu); sin IF sigue tras el HLT sin saltar */
             if (pend && c->iff) {
                 int bit = 7;
                 while (!(pend & (1 << bit))) bit--;
-                c->halted = 0;
                 int_call(w, c, (w->io[0xB0] & 0xF8) + bit);
                 c->cyc -= 20;
             }
