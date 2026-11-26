@@ -3,6 +3,7 @@
 #include "../core/ws.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static uint16_t script(int f) {
     if (f % 300 >= 290 && f < 2400) return WS_START;
@@ -21,7 +22,9 @@ int main(int argc, char **argv) {
     FILE *f = fopen(argv[1], "rb");
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     uint8_t *rom = malloc(n); if (fread(rom, 1, n, f) != (size_t)n) return 1; fclose(f);
-    ws_t *w = ws_create(); ws_load_rom(w, rom, n);
+    ws_t *w = ws_create();
+    { const char *e = strrchr(argv[1], '.'); if (e && (!strcmp(e, ".wsc") || !strcmp(e, ".WSC"))) ws_set_force_color(w, 1); }
+    ws_load_rom(w, rom, n);
     int frames = atoi(argv[2]);
     extern int ws_debug_layers;
     for (int i = 0; i < frames; i++) {

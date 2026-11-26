@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
     fclose(f);
     const uint8_t *h = rom + n - 10;
     ws_t *w = ws_create();
+    { const char *e = strrchr(argv[1], '.'); if (e && (!strcmp(e, ".wsc") || !strcmp(e, ".WSC"))) ws_set_force_color(w, 1); }
     if (ws_load_rom(w, rom, n) < 0) { printf("RESULT carga=FALLA\n"); return 1; }
     ws_audio_set_rate(w, 24000);
     int frames = atoi(argv[2]), vert = ws_is_vertical(w);
@@ -91,5 +92,8 @@ int main(int argc, char **argv) {
     printf("IMG distintas por tramo de 600:%s  (tramos congelados: %d)\n", line, frozen_windows);
     printf("AUDIO %.1f%% de muestras con sonido\n", samples ? 100.0 * loud / (samples * 2) : 0.0);
     printf("SAVE escrituras=%u\n", ws_save_counter(w));
+    { uint8_t op; uint16_t cs, ip; uint32_t nb = ws_bad_opcodes(w, &op, &cs, &ip);
+      if (nb) printf("BADOP %u opcodes sin implementar; el primero %02X en %04X:%04X\n", nb, op, cs, ip);
+      else printf("BADOP 0\n"); }
     return 0;
 }

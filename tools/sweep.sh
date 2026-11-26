@@ -15,7 +15,6 @@ while IFS=$'\t' read -r short name; do
   echo "=== $id  $name"
   timeout 300 "$OUT/sweep" "$D/$short" "$FR" "$OUT/$id.rgb" > "$OUT/$id.txt" 2> "$OUT/$id.err" || echo "  SALIDA $?"
   sed 's/^/  /' "$OUT/$id.txt"
-  echo "  opcodes no implementados: $(grep -c 'NO IMPLEMENTADO' "$OUT/$id.err" || true) $(grep 'NO IMPLEMENTADO' "$OUT/$id.err" | sort | uniq -c | sort -rn | head -3 | tr '\n' ';')"
   echo "  PVR: $(timeout 600 "$OUT/test_gpu" "$D/$short" 1800 0 | tail -1)"
   python3 tools/sweep_sheet.py "$OUT/$id.rgb" "$OUT/$id.png" "$id $name"
 done < "$D/lista.txt"

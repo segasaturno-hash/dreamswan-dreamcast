@@ -112,6 +112,13 @@ int ws_audio_avail(const ws_t *w);         /* tramas en el anillo */
 void ws_audio_clear(ws_t *w);              /* descarta lo pendiente (al salir de una pausa) */
 
 int ws_is_color(const ws_t *w);
+/* Antes de ws_load_rom: emular la consola Color aunque la cabecera diga mono. Para ficheros .wsc: hay juegos solo
+ * para Color con ese bit a 0 (Dicing Knight Period, Digimon Tamers Battle Spirit) que en mono avisan y no arrancan. */
+void ws_set_force_color(ws_t *w, int on);
+/* Hora del RTC del cartucho: segundos desde 1970 (hora local) en este momento; despues avanza con los frames. */
+void ws_set_rtc_base(ws_t *w, uint32_t secs);
+/* Diagnostico: cuantos opcodes sin implementar se han ejecutado y donde fue el primero. */
+uint32_t ws_bad_opcodes(const ws_t *w, uint8_t *op, uint16_t *cs, uint16_t *ip);
 int ws_is_vertical(const ws_t *w);
 
 /* Guardado: SRAM o EEPROM del cartucho segun el tipo de la cabecera (NULL y size 0 si no hay) y EEPROM interna. */

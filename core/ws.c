@@ -125,6 +125,12 @@ struct ws {
     uint16_t pcache[256];
     uint8_t pshadow[512];
     uint8_t pvalid;
+    uint8_t force_color;          /* consola Color aunque la cabecera diga mono (fichero .wsc) */
+    uint32_t rtc_base;            /* RTC del cartucho: segundos (hora local) al empezar + frames emulados */
+    uint32_t rtc_frames;
+    uint8_t rtc_idx;              /* campo siguiente de la lectura de fecha/hora (comando 0x15) */
+    uint32_t badop_n;             /* opcodes sin implementar ejecutados (diagnostico) y el primero */
+    uint8_t badop_op; uint16_t badop_cs, badop_ip;
     uint16_t fb[WS_STRIDE * WS_H] __attribute__((aligned(32)));
 };
 
@@ -302,6 +308,34 @@ static void sdma_line(ws_t *w) {
     }
 }
 
+/* RTC del cartucho (Seiko S-3511A en los juegos con el byte 13 de la cabecera = 1, p. ej. Dicing Knight Period, que
+ * espera con IN 0xCA hasta ver el bit 7). Como Mednafen: siempre listo; el comando 0x15 devuelve en 0xCB, en BCD,
+ * ano (desde 2000), mes, dia, dia de la semana, hora, minuto y segundo. La hora = rtc_base + frames / 75,47 Hz
+ * (determinista en PC; la Dreamcast pone rtc_base con su reloj). Escribir la hora no se emula. */
+static uint8_t bcd(int v) { return (uint8_t)(((v / 10) % 10) << 4 | (v % 10)); }
+static uint8_t rtc_field(ws_t *w) {
+    uint32_t t = w->rtc_base + (uint32_t)((uint64_t)w->rtc_frames * 100 / 7547);
+    int32_t days = (int32_t)(t / 86400); uint32_t sod = t % 86400;
+    /* dias desde 1970 -> fecha (algoritmo civil de H. Hinnant) */
+    int32_t z = days + 719468, era = z / 146097;
+    uint32_t doe = (uint32_t)(z - era * 146097), yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int32_t y = (int32_t)yoe + era * 400;
+    uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    int d = (int)(doy - (153 * mp + 2) / 5 + 1), m = (int)(mp < 10 ? mp + 3 : mp - 9);
+    if (m <= 2) y++;
+    int field = w->rtc_idx;
+    w->rtc_idx = (uint8_t)((w->rtc_idx + 1) % 7);
+    switch (field) {
+    case 0: return bcd(y - 2000);
+    case 1: return bcd(m);
+    case 2: return bcd(d);
+    case 3: return (uint8_t)((days + 4) % 7);          /* 1/1/1970 fue jueves */
+    case 4: return bcd((int)(sod / 3600));
+    case 5: return bcd((int)(sod / 60 % 60));
+    default: return bcd((int)(sod % 60));
+    }
+}
+
 static uint8_t in8(ws_t *w, uint8_t p) {
     w->side++;                    /* los puertos cambian solos (linea, timers): un bucle que los lee no es de espera pura */
     switch (p) {
@@ -320,6 +354,8 @@ static uint8_t in8(ws_t *w, uint8_t p) {
     case 0xC4: return w->ce_rd & 0xFF;
     case 0xC5: return w->ce_rd >> 8;
     case 0xC8: return w->ceep_bytes ? 0x03 : w->io[p];
+    case 0xCA: return w->io[0xCA] | 0x80;                   /* RTC: siempre listo */
+    case 0xCB: return w->io[0xCA] == 0x15 ? rtc_field(w) : (w->io[0xCB] | 0x80);
     case 0xA8: return w->hb_cnt & 0xFF;
     case 0xA9: return w->hb_cnt >> 8;
     case 0xAA: return w->vb_cnt & 0xFF;
@@ -359,6 +395,7 @@ void ws_out(ws_t *w, uint8_t p, uint8_t v) {
     case 0x52: w->io[p] = v; if (v & 0x80) sdma_start(w); return;
     case 0xBE: ie_ctl(w, v); return;
     case 0xC8: ce_ctl(w, v); return;
+    case 0xCA: w->io[p] = v; if (v == 0x15) w->rtc_idx = 0; return;
     case 0xC0: case 0xC1: case 0xC2: case 0xC3:
         w->io[p] = v; remap(w); return;
     default:
@@ -940,6 +977,7 @@ AI void cpu_step(ws_t *w, cpu_t *c) {
         }
         break; }
     default:
+        if (!w->badop_n++) { w->badop_op = op; w->badop_cs = c->sr[CS]; w->badop_ip = (uint16_t)(c->ip - 1); }
 #ifdef WS_TRACE
         fprintf(stderr, "OPCODE NO IMPLEMENTADO %02X en %04X:%04X\n", op, c->sr[CS], (uint16_t)(c->ip - 1));
 #endif
@@ -970,9 +1008,13 @@ static inline uint16_t gray565(int shade) {  /* 0 = blanco, 15 = negro; mismo co
     return col12[(15 - shade) * 0x111];
 }
 
+/* Paletas de color: consola Color Y modo color activo (puerto 0x60 bit 7). Una WonderSwan Color en modo
+ * monocromo (al arrancar, o juegos que lo usan) toma las paletas de los puertos de tonos como la monocroma. */
+static inline int cmode(const ws_t *w) { return w->color && (w->io[0x60] & 0x80); }
+
 /* Color de paleta en 12 bits (0x0RGB) */
 static uint16_t pal12(const ws_t *w, int pal, int c) {
-    if (w->color) {
+    if (cmode(w)) {
         const uint8_t *p = w->iram + 0xFE00 + pal * 32 + c * 2;
         return (p[0] | (p[1] << 8)) & 0xFFF;
     } else {
@@ -986,7 +1028,7 @@ static uint16_t pal12(const ws_t *w, int pal, int c) {
 /* Cache de paleta: pcache[pal*16 + color] en RGB565 y pcache12 en 12 bits. Se reconstruye solo si cambian
  * los registros; devuelve 1 si hubo cambios. */
 static int refresh_pal(ws_t *w) {
-    if (w->color) {
+    if (cmode(w)) {
         const uint8_t *p = w->iram + 0xFE00;
         /* sin escrituras en las paginas de paleta desde la ultima vez, no puede haber cambiado (ahorra comparar
          * 512 bytes en cada linea); ws_reset pone pvalid = 0 */
@@ -1110,11 +1152,11 @@ static void render_line(ws_t *w, int y) {
     refresh_pal(w);
     uint8_t bg = w->io[0x01];
     uint16_t bgc;
-    if (w->color) bgc = w->pcache[(bg >> 4) * 16 + (bg & 15)];
+    if (cmode(w)) bgc = w->pcache[(bg >> 4) * 16 + (bg & 15)];
     else { uint8_t pool = w->io[0x1C + ((bg & 7) >> 1)]; bgc = gray565(((bg & 1) ? pool >> 4 : pool) & 15); }
     for (int x = 0; x < WS_W; x++) line[x] = bgc;
     int m = w->color ? (w->io[0x60] & 0xE0) : 0;
-    uint32_t trmask = w->color ? 0xFFFFu : 0xF0F0u;     /* paletas con color 0 transparente */
+    uint32_t trmask = cmode(w) ? 0xFFFFu : 0xF0F0u;     /* paletas con color 0 transparente */
     if (d) memset(opq, 0, sizeof opq);                 /* tambien con solo sprites: draw_sprites lo lee (logo de Bokan Densetsu) */
     if (d & 1) draw_layer(w, y, (w->io[0x07] & 0x0F) << 11, w->io[0x10], w->io[0x11], 0, m, trmask, line, opq);
     if (d & 2) draw_layer(w, y, ((w->io[0x07] >> 4) & 0x0F) << 11, w->io[0x12], w->io[0x13], 1, m, trmask, line, opq);
@@ -1217,7 +1259,7 @@ static int tiles_midframe(ws_t *w) {
 
 static void scene_pal_to(ws_t *w, uint16_t *dst) {
     for (int p = 0; p < 16; p++) {
-        int tr = w->color ? 1 : ((p & 4) != 0);          /* paleta con color 0 transparente */
+        int tr = cmode(w) ? 1 : ((p & 4) != 0);          /* paleta con color 0 transparente */
         for (int c = 0; c < 16; c++) {
             uint16_t v = w->pcache12[p * 16 + c];
             dst[p * 16 + c] = 0xF000 | v;
@@ -1228,7 +1270,7 @@ static void scene_pal_to(ws_t *w, uint16_t *dst) {
 static void scene_pal(ws_t *w) { scene_pal_to(w, w->scene.pal); }
 
 static int gen_layer(const ws_t *w, const uint8_t *map, int scx, int scy, int fg, int y0, int y1, ws_quad_t *tmp, int bi) {
-    uint32_t trmask = w->color ? 0xFFFFu : 0xF0F0u;
+    uint32_t trmask = cmode(w) ? 0xFFFFu : 0xF0F0u;
     int n = 0;
     for (int r = (y0 + scy) >> 3; r * 8 - scy < y1; r++) {
         int y = r * 8 - scy;
@@ -1270,7 +1312,7 @@ static int band_open(ws_t *w, int l) {
     if (!b->lcd) { b->bgc = 0xFFFF; b->layers = 0; }
     else {
         uint8_t bg = w->io[0x01];
-        if (w->color) b->bgc = w->pcache[(bg >> 4) * 16 + (bg & 15)];
+        if (cmode(w)) b->bgc = w->pcache[(bg >> 4) * 16 + (bg & 15)];
         else { uint8_t pool = w->io[0x1C + ((bg & 7) >> 1)]; b->bgc = gray565(((bg & 1) ? pool >> 4 : pool) & 15); }
     }
     {
@@ -1451,6 +1493,7 @@ ws_t *ws_create(void) {
     memset(w, 0, sizeof *w);
     w->a_rate = 44100;
     w->band_limit = 32;
+    w->rtc_base = 946684800u;     /* 1/1/2000 00:00 hasta que el frontal ponga la hora real */
     build_tables();
     return w;
 }
@@ -1493,7 +1536,7 @@ int ws_load_rom_owned(ws_t *w, uint8_t *buf, size_t alloc_size) {
 static void rom_setup(ws_t *w, uint32_t p) {
     w->rom_banks = p >> 16;
     const uint8_t *foot = w->rom + p - 16;
-    w->color = foot[7] & 1;
+    w->color = (foot[7] & 1) | w->force_color;
     w->vertical = foot[12] & 1;
     w->save_type = foot[11];
     w->ieep_bytes = w->color ? 2048 : 128;
@@ -1523,6 +1566,8 @@ void ws_reset(ws_t *w) {
     memset(&w->c, 0, sizeof w->c);
     w->spr_lat_n[0] = w->spr_lat_n[1] = 0; w->spr_cur = 0; w->spr_newlatch = 0;
     w->c.sr[CS] = 0xFFFF; w->c.ip = 0;
+    w->c.r[SP] = 0x2000;  /* la BIOS deja la pila en 0000:2000; hay juegos que no la fijan (Digimon Tamers Battle Spirit:
+                           * con SP=0 la pila bajaba desde 0xFFFE, encima de la RAM de paletas de la Color) */
     w->cyc_debt = 0; w->line = 0; w->irq_status = 0;
     w->io[0xC0] = w->io[0xC1] = w->io[0xC2] = w->io[0xC3] = 0xFF;
     w->io[0xA0] = w->color ? 0x87 : 0x85;
@@ -1549,6 +1594,7 @@ static void hb_tick(ws_t *w) {
 }
 
 static void vb_tick(ws_t *w) {
+    w->rtc_frames++;
     uint8_t c = w->io[0xA2];
     if ((c & 4) && w->vb_cnt) {
         if (--w->vb_cnt == 0) {
@@ -1741,6 +1787,14 @@ void ws_run_frame(ws_t *w) { ws_run_visible(w); ws_run_vblank(w); }
 
 const uint16_t *ws_video(const ws_t *w) { return w->fb; }
 int ws_is_color(const ws_t *w) { return w->color; }
+void ws_set_rtc_base(ws_t *w, uint32_t secs) { w->rtc_base = secs; w->rtc_frames = 0; }
+uint32_t ws_bad_opcodes(const ws_t *w, uint8_t *op, uint16_t *cs, uint16_t *ip) {
+    if (op) *op = w->badop_op;
+    if (cs) *cs = w->badop_cs;
+    if (ip) *ip = w->badop_ip;
+    return w->badop_n;
+}
+void ws_set_force_color(ws_t *w, int on) { w->force_color = (uint8_t)(on != 0); }
 int ws_is_vertical(const ws_t *w) { return w->vertical; }
 uint8_t *ws_sram(ws_t *w) { return w->sram; }
 size_t ws_sram_size(const ws_t *w) { (void)w; return sizeof w->sram; }
@@ -1784,7 +1838,7 @@ uint32_t ws_save_counter(const ws_t *w) { return w->save_wr; }
  * RAM, SRAM/EEPROM, DMA, timers, sonido y la copia interna de la tabla de sprites. Al cargar se reconstruye lo derivado
  * (bancos, tiles, paleta, escena). Se guarda entre frames. Formato versionado: otra version no se carga. */
 #define ST_MAGIC 0x56535357u           /* "WSSV" */
-#define ST_VERSION 1
+#define ST_VERSION 2             /* 2: + RTC del cartucho */
 
 typedef struct { uint8_t *p; size_t n, cap; int err; } stw_t;
 static void stw(stw_t *s, const void *d, size_t n) {
@@ -1835,6 +1889,7 @@ static void state_io(ws_t *w, stw_t *o, str_t *in) {
     F32(w->a_cyc_rem); F32(w->a_acc);
     F32(w->dc_l); F32(w->dc_r); F32(w->dcp_l); F32(w->dcp_r);
     FB(w->spr_lat, sizeof w->spr_lat); F8(w->spr_lat_n[0]); F8(w->spr_lat_n[1]); F8(w->spr_cur);
+    F32(w->rtc_frames); F8(w->rtc_idx);
 #undef F8
 #undef F16
 #undef F32

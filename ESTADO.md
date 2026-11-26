@@ -40,6 +40,24 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-26 (5): lote 3 de compatibilidad y cuatro arreglos
+- Densha de Go! 2, Dicing Knight Period, Digimon Adventure Anode Tamer, D1 Tamers, Tag Tamers, D Project, Digimon
+  Digital Monsters (mono y WSC), Digimon Tamers Battle Spirit y Brave Tamer: todos avanzan; PVR = software (0 px).
+- `.wsc` => consola Color siempre (`ws_set_force_color`, antes de cargar; lo usan dc/main.c y los tests). Dicing Knight
+  y Tamers Battle Spirit tienen el bit de color de la cabecera a 0.
+- `cmode()`: paletas de color solo con puerto 0x60 bit 7; una Color en modo mono usa los puertos de tonos y la
+  transparencia de mono. (Riviera: solo cambia el frame 0 del software.)
+- SP inicial 0x2000 (lo que deja la BIOS). Tamers Battle Spirit no fija la pila: con SP=0 bajaba desde 0xFFFE sobre la
+  RAM de paletas y un REP MOVSW de paleta 13 rompia la direccion de retorno.
+- RTC del cartucho (0xCA/0xCB) como Mednafen: siempre listo, comando 0x15 = fecha/hora BCD; hora = rtc_base +
+  frames/75,47 (PC: 1/1/2000; DC: `rtc_unix_secs()`). Dicing Knight esperaba en IN 0xCA. Savestate v2 (rtc_frames,
+  rtc_idx): los estados v1 ya no cargan.
+- Contador de opcodes sin implementar en el nucleo (`ws_bad_opcodes`); antes el barrido solo los veia con WS_TRACE.
+  30 juegos de los lotes 1-3: 0.
+- test_gpu usa 64 bandas como la DC (GPU_BANDS); con 64, Clock Tower y Crazy Climber siguen en respaldo ~70 %.
+- Corregido un fallo mio en regress.c (linea de HASHALL entre if/else). Makaimura identico; Riviera solo frame 0.
+- Siguiente: lote 4 desde Digimon Tamers - Digimon Medley. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote03.
+
 ## 2026-11-26 (4): lote 2 de compatibilidad
 - Card Captor Sakura, Chaos Gear, Cho Denki Card Battle, Chocobo no Fushigi na Dungeon, Chou Aniki, Macross True Love
   Song, Clock Tower, Crazy Climber, Dark Eyes, Densha de Go!: todos arrancan y avanzan; PVR = software (0 px).

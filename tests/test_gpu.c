@@ -209,7 +209,11 @@ int main(int argc, char **argv) {
         FILE *f = fopen(argv[1], "rb"); if (!f) { perror("rom"); return 2; }
         fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
         uint8_t *buf = malloc(n); if (fread(buf, 1, n, f) != (size_t)n) return 2; fclose(f);
-        A = ws_create(); B = ws_create(); ws_load_rom(A, buf, n); ws_load_rom(B, buf, n);
+        A = ws_create(); B = ws_create();
+        const char *e = strrchr(argv[1], '.');
+        if (e && (!strcmp(e, ".wsc") || !strcmp(e, ".WSC"))) { ws_set_force_color(A, 1); ws_set_force_color(B, 1); }
+        ws_load_rom(A, buf, n); ws_load_rom(B, buf, n);
+        ws_set_scene_band_limit(A, getenv("GPU_BANDS") ? atoi(getenv("GPU_BANDS")) : 64);   /* como dc/main.c */
     }
     ws_set_scene_mode(A, 1);
     gpu_init(); gpu_set_rotation(rot);

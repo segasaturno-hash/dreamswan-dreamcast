@@ -45,6 +45,7 @@ int main(int argc, char **argv) {
     if (fread(rom, 1, n, f) != (size_t)n) return 1;
     fclose(f);
     ws_t *w = ws_create();
+    { const char *e = strrchr(argv[1], '.'); if (e && (!strcmp(e, ".wsc") || !strcmp(e, ".WSC"))) ws_set_force_color(w, 1); }
     if (ws_load_rom(w, rom, n)) { fprintf(stderr, "ROM no valida\n"); return 1; }
     ws_set_scene_mode(w, scene);
     if (getenv("BANDS")) ws_set_scene_band_limit(w, atoi(getenv("BANDS")));
@@ -60,6 +61,7 @@ int main(int argc, char **argv) {
         ws_run_frame(w);
         int got = ws_audio_read(w, ab, 8192);
         ha = fnv(ha, ab, (size_t)got * 4);
+        if (!scene && getenv("HASHALL")) printf("F %d %08x\n", i, fnv(2166136261u, ws_video(w), WS_STRIDE * WS_H * 2));
         if (!scene) hv = fnv(hv, ws_video(w), WS_STRIDE * WS_H * 2);
         else {
             const ws_scene_t *sc = ws_scene(w); hv = fnv(hv, &sc->nquads, sizeof sc->nquads); hv = fnv(hv, sc->quads, sc->nquads * sizeof sc->quads[0]);

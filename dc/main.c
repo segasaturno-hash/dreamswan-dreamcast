@@ -5,6 +5,7 @@
  * mientras se emula el vblank.
  * Flujo: explorador de ROMs (dc/ui.c) -> juego; L+R+START abre el menu de pausa. */
 #include <kos.h>
+#include <arch/rtc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,6 +71,12 @@ static int load_rom(const char *path) {
     printf("wsdc: leidos %ld KB en %llu ms\n", done >> 10, (unsigned long long)(timer_ms_gettime64() - t0));
     if (done != n) { free(buf); ui_message("Error", "Lectura incompleta", 1, NULL); return 0; }
     g_ws = ws_create();
+    {   /* .wsc = consola Color aunque la cabecera diga mono (hay juegos solo-Color con ese bit a 0) */
+        char ext[8] = "";
+        const char *dot = strrchr(nm, '.');
+        if (dot) { snprintf(ext, sizeof ext, "%s", dot); char *semi = strchr(ext, ';'); if (semi) *semi = 0; }   /* "X.WSC;1" */
+        if (g_ws && !strcasecmp(ext, ".wsc")) ws_set_force_color(g_ws, 1);
+    }
     if (!g_ws || ws_load_rom_owned(g_ws, buf, cap)) {
         free(buf); ws_destroy(g_ws); g_ws = NULL;
         ui_message("Error", "ROM no valida o sin memoria", 1, NULL);
@@ -85,6 +92,7 @@ static int load_rom(const char *path) {
         save_load();
         state_attach(g_ws, save_file_id(), title);   /* estados guardados: ranuras de este juego */
     }
+    ws_set_rtc_base(g_ws, (uint32_t)rtc_unix_secs());   /* RTC del cartucho con la hora de la consola */
     ws_set_scene_mode(g_ws, 1);
     ws_set_scene_band_limit(g_ws, 64);   /* parallax por lineas: ~47 bandas en Makaimura; con 32 caia a software */
     gpu_reset();
