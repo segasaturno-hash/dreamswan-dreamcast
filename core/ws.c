@@ -670,6 +670,16 @@ AI void do_string(ws_t *w, cpu_t *c, int op, int rep) {
             if (wide) c->r[AX] = rd16s(w, c, srcseg, c->r[SI]);
             else set8(c, 0, rd8(w, phys(w, c, srcseg, c->r[SI])));
             c->r[SI] += step; break;
+        case 0x6C: { /* INS: ES:[DI] <- puerto DX */
+            uint8_t p = c->r[DX];
+            if (wide) wr16s(w, c, ES, c->r[DI], in8(w, p) | (in8(w, (uint8_t)(p + 1)) << 8));
+            else wr8(w, phys(w, c, ES, c->r[DI]), in8(w, p));
+            c->r[DI] += step; break; }
+        case 0x6E: { /* OUTS: puerto DX <- seg:[SI] (Cho Denki Card Battle carga asi las paletas) */
+            uint8_t p = c->r[DX];
+            if (wide) { uint16_t v = rd16s(w, c, srcseg, c->r[SI]); ws_out(w, p, v & 0xFF); ws_out(w, (uint8_t)(p + 1), v >> 8); }
+            else ws_out(w, p, rd8(w, phys(w, c, srcseg, c->r[SI])));
+            c->r[SI] += step; break; }
         default: { /* SCAS */
             uint32_t b = wide ? rd16s(w, c, ES, c->r[DI]) : rd8(w, phys(w, c, ES, c->r[DI]));
             alu(w, c, 7, wide ? c->r[AX] : (c->r[AX] & 0xFF), b, wide);
@@ -782,7 +792,8 @@ AI void cpu_step(ws_t *w, cpu_t *c) {
         modrm(w, c); int32_t s = (int16_t)rm_get(w, c, 1);
         int32_t i = op == 0x69 ? (int16_t)fetch16(w, c) : (int8_t)fetch8(w, c);
         int32_t r = s * i; c->r[c->reg] = r & 0xFFFF; c->cf = c->of = (r != (int16_t)r); c->cyc -= 3; break; }
-    case 0x6C: case 0x6D: case 0x6E: case 0x6F: break; /* INS/OUTS: TODO */
+    case 0x6C: case 0x6D: do_string(w, c, op, rep); break;                    /* INS */
+    case 0x6E: case 0x6F: do_string(w, c, op, rep); c->chk = 1; break;      /* OUTS: como OUT, puede cambiar IRQ/DMA */
     /* saltos condicionales: un caso por condicion (la condicion constante se reduce a leer uno o dos flags) */
 #define JCC(N) case 0x70 + (N): { int8_t d = fetch8(w, c); \
         if (cond(w, c, N)) { c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); } break; }

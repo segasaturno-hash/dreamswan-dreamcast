@@ -40,6 +40,16 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-26 (4): lote 2 de compatibilidad
+- Card Captor Sakura, Chaos Gear, Cho Denki Card Battle, Chocobo no Fushigi na Dungeon, Chou Aniki, Macross True Love
+  Song, Clock Tower, Crazy Climber, Dark Eyes, Densha de Go!: todos arrancan y avanzan; PVR = software (0 px).
+- Arreglo: INS/OUTS (0x6C-0x6F) eran un no-op; ahora en do_string (con REP, prefijo de segmento en OUTS, chk tras
+  OUTS). Cho Denki carga las paletas mono con REP OUTSB (salia todo negro). Hashes de Makaimura/Riviera iguales.
+- Rendimiento a vigilar: Clock Tower y Crazy Climber superan las 32 bandas (scroll por linea) y pasan a software
+  desde la linea 20-72 en ~70 % de los frames. Medir en Flycast; opcion: subir band_limit o bandas de solo scroll.
+- inspect: FORCEPAL=1 pone paletas mono visibles en el ultimo frame (ver contenido con la pantalla negra).
+- Siguiente: lote 3 desde Densha de Go! 2. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote02.
+
 ## 2026-11-26 (3): barrido de compatibilidad, lote 1 (commit 0129fe9)
 - `tools/sweep.sh` (D=carpeta con ROMs cortas + lista.txt, OUT=salida): `tests/sweep.c` 1 min por ROM con botones
   automaticos (cabecera, imagenes distintas por tramo = congelado, % de audio, opcodes no implementados, 8 capturas ->

@@ -26,6 +26,8 @@ int main(int argc, char **argv) {
     extern int ws_debug_layers;
     for (int i = 0; i < frames; i++) {
         if (i == frames - 1 && getenv("LAYERS")) ws_debug_layers = atoi(getenv("LAYERS"));   /* solo en el ultimo frame */
+        if (i == frames - 1 && getenv("FORCEPAL") && !ws_is_color(w))      /* mono: paletas visibles para ver que hay */
+            for (int p = 0x20; p < 0x40; p += 2) { ws_out(w, p, 0x40); ws_out(w, p + 1, 0x72); }
         ws_set_input(w, script(i)); ws_run_frame(w);
     }
     printf("disp(00)=%02X bg(01)=%02X modo(60)=%02X lcd(14)=%02X mapas(07)=%02X\n", ws_port(w, 0), ws_port(w, 1), ws_port(w, 0x60), ws_port(w, 0x14), ws_port(w, 7));
@@ -34,6 +36,7 @@ int main(int argc, char **argv) {
     int bg = ws_port(w, 1);
     uint16_t c = ws_peek(w, 0xFE00 + bg * 2) | (ws_peek(w, 0xFE00 + bg * 2 + 1) << 8);
     printf("color de fondo = paleta %d color %d = 0x%03X\n", bg >> 4, bg & 15, c & 0xFFF);
+    if (!ws_is_color(w)) { printf("mono: tonos(1C-1F)"); for (int p = 0x1C; p < 0x40; p++) printf("%s%02X", p == 0x20 ? "  paletas(20-3F) " : " ", ws_port(w, p)); printf("\n"); }
     printf("paleta 0: "); for (int i = 0; i < 16; i++) printf("%03X ", (ws_peek(w, 0xFE00 + i * 2) | (ws_peek(w, 0xFE01 + i * 2) << 8)) & 0xFFF); printf("\n");
     FILE *o = fopen(argv[3], "wb");
     fprintf(o, "P6\n%d %d\n255\n", WS_W, WS_H);
