@@ -87,6 +87,15 @@ void audio_poll(void) {
     if (after < before) drc();             /* KOS ha pedido un bloque */
 }
 
+/* Para el stream (p. ej. mientras se escribe en la VMU y no se puede atender) y lo vuelve a arrancar en silencio. */
+void audio_suspend(void) { if (g_snd != SND_STREAM_INVALID) snd_stream_stop(g_snd); }
+void audio_resume(void) {
+    if (g_snd == SND_STREAM_INVALID) return;
+    g_priming = 1;
+    if (g_ws) ws_audio_clear(g_ws);
+    snd_stream_start(g_snd, AUDIO_RATE, 1);
+}
+
 void audio_shutdown(void) {
     if (g_snd != SND_STREAM_INVALID) { snd_stream_stop(g_snd); snd_stream_destroy(g_snd); g_snd = SND_STREAM_INVALID; }
     snd_stream_shutdown();

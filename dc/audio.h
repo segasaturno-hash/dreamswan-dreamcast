@@ -9,6 +9,8 @@ void audio_init(void);
 void audio_attach(ws_t *ws);    /* NULL = silencio (menus, carga) */
 void audio_poll(void);          /* llamar al menos cada ~30 ms */
 void audio_pause(int on);       /* en pausa se da silencio y al volver se rellena antes de sonar */
+void audio_suspend(void);       /* parar el stream (escrituras largas en la VMU) */
+void audio_resume(void);        /* volver a arrancarlo (empieza en silencio) */
 void audio_shutdown(void);
 /* Estadisticas desde la ultima llamada: tramas que faltaron y tasa actual del nucleo. */
 int audio_underruns(void);

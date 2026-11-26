@@ -117,6 +117,8 @@ int ws_is_vertical(const ws_t *w);
 /* Guardado: SRAM o EEPROM del cartucho segun el tipo de la cabecera (NULL y size 0 si no hay) y EEPROM interna. */
 uint8_t *ws_save_data(ws_t *w, size_t *size);
 uint8_t *ws_ieeprom(ws_t *w, size_t *size);
+/* Cambia cada vez que el juego escribe en su memoria de partida (SRAM, EEPROM del cartucho o EEPROM interna). */
+uint32_t ws_save_counter(const ws_t *w);
 
 /* SRAM de cartucho (para guardar partidas). */
 uint8_t *ws_sram(ws_t *w);

@@ -38,6 +38,7 @@ struct ws {
     /* Campos calientes justo detras de la CPU: en SH4 los desplazamientos pequenos se direccionan sin
      * cargar constantes (el struct pesa ~1,5 MB y lo que va detras de los arrays grandes cuesta mas). */
     uint8_t *segp[16];
+    uint32_t save_wr;             /* escrituras en SRAM/EEPROM (partida): el frontend guarda en la VMU cuando cambia */
     uint32_t side;                /* contador de efectos (escrituras, IN/OUT, interrupciones): deteccion de bucles de espera */
     uint8_t irq_status;
     uint16_t keys;
@@ -144,6 +145,7 @@ AI void wr8(ws_t *w, uint32_t a, uint8_t v) {
     uint32_t s = (a >> 16) & 15;
     w->side++;
     if (s < 2) {
+        w->save_wr += s;                                  /* segmento 1 = SRAM del cartucho */
         w->segp[s][a & 0xFFFF] = v;
         w->dpage[(a >> 8) & 255] |= (uint8_t)(!s * 7);   /* bit0: tiles, bit1: mapas/OAM, bit2: paleta (0xFE00-0xFFFF) */
     }
@@ -167,6 +169,7 @@ AI void wr16s(ws_t *w, cpu_t *c, int seg, uint16_t off, uint16_t v) {
         w->side += 2;                                    /* igual que dos wr8 */
         if (s < 2) {
             uint8_t *p = w->segp[s] + (a & 0xFFFF);
+            w->save_wr += s;
             p[0] = v & 0xFF; p[1] = v >> 8;
             uint8_t m = (uint8_t)(!s * 7);
             w->dpage[(a >> 8) & 255] |= m;
@@ -181,7 +184,10 @@ AI void wr16s(ws_t *w, cpu_t *c, int seg, uint16_t off, uint16_t v) {
 static void remap(ws_t *w) {
     uint32_t mask = w->rom_banks - 1;
     w->segp[0] = w->iram;
-    w->segp[1] = w->sram + ((w->io[0xC1] & 7) << 16);
+    {   /* SRAM: el chip ignora los bits de banco que le sobran (32 KB: cualquier banco es el mismo chip) */
+        uint32_t nb = w->sram_size > 65536 ? w->sram_size >> 16 : 1;
+        w->segp[1] = w->sram + (((uint32_t)w->io[0xC1] & (nb - 1) & 7) << 16);
+    }
     for (int s = 2; s < 16; s++) {
         uint32_t bank;
         if (s == 2) bank = w->io[0xC2];
@@ -209,6 +215,7 @@ static inline void ee_set(uint8_t *m, int bytes, unsigned wa, unsigned v) {
 
 /* Interna: el bit de control elige la operacion. Con proteccion activa solo se pueden escribir los primeros 96 bytes. */
 static void ie_ctl(ws_t *w, uint8_t v) {
+    if (v & 0x60) w->save_wr++;                           /* escritura o borrado de la EEPROM interna */
     int abits = w->color ? 10 : 6;
     unsigned cmd = w->io[0xBC] | (w->io[0xBD] << 8), addr = cmd & ((1u << abits) - 1);
     unsigned data = w->io[0xBA] | (w->io[0xBB] << 8);
@@ -227,6 +234,7 @@ static void ce_ctl(ws_t *w, uint8_t v) {
     unsigned op = (cmd >> abits) & 3, sub = (cmd >> (abits - 2)) & 3;
     unsigned data = w->io[0xC4] | (w->io[0xC5] << 8);
     int words = w->ceep_bytes / 2;
+    if (v & 0x60) w->save_wr++;                           /* escritura/borrado en la EEPROM del cartucho */
     if (v & 0x10) {                                   /* READ */
         if (op == 2) w->ce_rd = ee_get(w->ceep, w->ceep_bytes, addr);
     } else if (v & 0x20) {                            /* WRITE / WRAL */
@@ -434,6 +442,7 @@ AI void counter_loop(ws_t *w, cpu_t *c, int ds, int p) {
     if (k <= 0) return;
     uint32_t sg = (a1 >> 16) & 15;
     if (sg < 2) {                                                 /* RAM o SRAM (en ROM las escrituras no hacen nada) */
+        w->save_wr += sg;
         uint8_t *q = w->segp[sg] + (a1 & 0xFFFF);
         uint32_t v = w1 == 2 ? (uint32_t)(q[0] | (q[1] << 8)) : q[0];
         v = dec ? v - (uint32_t)k : v + (uint32_t)k;
@@ -1756,3 +1765,4 @@ uint8_t *ws_save_data(ws_t *w, size_t *size) {
     *size = 0; return NULL;
 }
 uint8_t *ws_ieeprom(ws_t *w, size_t *size) { *size = (size_t)w->ieep_bytes; return w->ieep; }
+uint32_t ws_save_counter(const ws_t *w) { return w->save_wr; }

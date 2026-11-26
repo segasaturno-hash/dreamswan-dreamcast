@@ -15,6 +15,7 @@
 #include "audio.h"
 #include "input.h"
 #include "ui.h"
+#include "save.h"
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
 #ifdef WSDC_ROMDISK
@@ -50,7 +51,7 @@ static int load_rom(const char *path) {
     if (n < 0x10000 || n > (16 << 20)) { fs_close(f); ui_message("Error", "No parece una ROM de WonderSwan", 1, NULL); return 0; }
     size_t cap = ws_rom_alloc_size((size_t)n);
     /* el nucleo anterior suelta su ROM antes: con ROMs grandes no caben dos a la vez */
-    if (g_ws) { ws_destroy(g_ws); g_ws = NULL; }
+    if (g_ws) { save_detach(); ws_destroy(g_ws); g_ws = NULL; }
     uint8_t *buf = memalign(32, cap);   /* alineado: KOS solo lee varios sectores de golpe a bufer alineado a 32 */
     if (!buf) { fs_close(f); ui_message("Error", "No hay memoria para la ROM", 1, NULL); return 0; }
     memset(buf, 0xFF, cap - (size_t)n);
@@ -73,6 +74,15 @@ static int load_rom(const char *path) {
         ui_message("Error", "ROM no valida o sin memoria", 1, NULL);
         return 0;
     }
+    {   /* partida en la VMU: el juego se identifica por el CRC32 de la ROM; titulo = nombre sin etiquetas */
+        char title[64];
+        snprintf(title, sizeof title, "%s", nm);
+        char *cut = strpbrk(title, "([.");
+        if (cut) *cut = 0;
+        for (int i = (int)strlen(title) - 1; i >= 0 && title[i] == ' '; i--) title[i] = 0;
+        save_attach(g_ws, dst, (size_t)n, title);
+        save_load();
+    }
     ws_set_scene_mode(g_ws, 1);
     ws_set_scene_band_limit(g_ws, 64);   /* parallax por lineas: ~47 bandas en Makaimura; con 32 caia a software */
     gpu_reset();
@@ -93,8 +103,20 @@ typedef struct {
 static stats_t st;
 
 static uint64_t g_hint_until;          /* aviso "manten START" al empezar un juego */
+static const char *g_msg;              /* aviso de la VMU (cargada, guardada, error) */
+static uint64_t g_msg_until;
+
+static void msg_check(void) {
+    const char *m = save_take_message();
+    if (m) { g_msg = m; g_msg_until = timer_us_gettime64() + 3000000; }
+}
 
 static void draw_osd(void) {
+    if (g_msg && timer_us_gettime64() < g_msg_until) {
+        int w = osd_text_w(g_msg);
+        osd_rect(320 - w / 2 - 10, 40, 320 + w / 2 + 10, 40 + OSD_CH + 6, 0xC0000000);
+        osd_text_c(320, 43, 0xFFFFE070, g_msg);
+    }
     if (timer_us_gettime64() < g_hint_until) {
         const char *h = "Menú: mantén START (o L+R+START)";
         int w = osd_text_w(h);
@@ -152,14 +174,19 @@ static int run_game(void) {
     int vertical = ws_is_vertical(g_ws);
     int st_frames = 0, st_tap = 0;      /* START: corto = START del juego (al soltar), largo = menu */
     g_hint_until = timer_us_gettime64() + 5000000;
+    msg_check();                         /* "Partida cargada de la VMU" / "No hay VMU" */
     for (;;) {
         input_read(&pad);
         int start_now = pad.present && (pad.held & CONT_START);
         int long_start = 0;
         if (start_now) { if (++st_frames >= 45) { long_start = 1; st_frames = 0; } }   /* ~0,75 s */
         else { if (st_frames > 0) st_tap = 6; st_frames = 0; }
+        save_poll();
+        msg_check();
         if (input_menu_combo(&pad) || long_start) {
             st_frames = 0; st_tap = 0; g_hint_until = 0;
+            save_flush();                              /* al abrir el menu la partida queda en la VMU */
+            msg_check();
             audio_pause(1);
             int r = ui_pause(g_ws, vertical);
             audio_pause(0);
@@ -241,6 +268,30 @@ int main(int argc, char **argv) {
     osd_init();
     if (g_set.lowres) { g_set.lowres = 0; ui_set_video(1); }   /* KOS arranca en 640x480: pasar a 240p */
     audio_init();
+#ifdef WSDC_SAVETEST
+#ifndef WSDC_SEED
+#define WSDC_SEED 3
+#endif
+    /* Prueba del guardado en Flycast: 1 = escribe un patron en la SRAM y lo guarda en la VMU;
+     * 2 = (otro arranque) carga la partida y comprueba el patron byte a byte. */
+    if (load_rom("/rd/game.ws")) {
+        if (WSDC_SAVETEST == 1) {
+            for (int i = 0; i < 4096; i++) ws_poke(g_ws, 0x10000 + i, (uint8_t)(i * 7 + WSDC_SEED));
+            uint64_t t0 = timer_ms_gettime64();
+            save_flush();                                     /* la escritura va en segundo plano... */
+            printf("[savetest] el juego sigue tras %llu ms\n", (unsigned long long)(timer_ms_gettime64() - t0));
+            save_detach();                                    /* ...y al salir se espera a que acabe */
+            const char *m = save_take_message();
+            printf("[savetest] patron escrito: %s\n", m ? m : "sin mensaje");
+        } else {
+            const char *m = save_take_message();
+            int bad = 0;
+            for (int i = 0; i < 4096; i++) bad += ws_peek(g_ws, 0x10000 + i) != (uint8_t)(i * 7 + WSDC_SEED);
+            printf("[savetest] %s: %s, %d bytes distintos\n", m ? m : "sin mensaje", bad ? "FALLO" : "OK", bad);
+        }
+    }
+    for (;;) thd_sleep(1000);
+#endif
     char path[256];
     int first = 1;
     for (;;) {
@@ -260,6 +311,7 @@ int main(int argc, char **argv) {
         if (r == PM_EXIT) break;
         audio_pause(1);
     }
+    if (g_ws) save_detach();
     audio_shutdown();
     ws_destroy(g_ws);
     gpu_shutdown();

@@ -77,6 +77,11 @@ int main(int argc, char **argv) {
             }
         }
         if ((i + 1) % 500 == 0) printf("frame %5d  video %08x  audio %08x\n", i + 1, hv, ha);
+        if (getenv("SAVESTAT")) {                          /* escrituras en la memoria de partida por tramo */
+            static uint32_t last; static int lastf;
+            uint32_t c = ws_save_counter(w);
+            if (c != last) { printf("  frame %4d: %u escrituras de partida (desde frame %d)\n", i, c - last, lastf); last = c; lastf = i; }
+        }
 #ifdef WS_PROFILE
         if (getenv("PERFRAME") && (i + 1) % 100 == 0) {
             static uint64_t last; uint64_t c = ws_icount(w);
