@@ -17,4 +17,7 @@ void save_flush(void);
 
 /* Resultado de la ultima operacion, para el aviso en pantalla (NULL si no hay nada nuevo que contar). */
 const char *save_take_message(void);
+void save_set_message(const char *m);   /* lo usan tambien los estados guardados */
+const char *save_file_id(void);         /* "WS" + CRC32 de la ROM */
+const char *save_title(void);
 #endif

@@ -1766,3 +1766,96 @@ uint8_t *ws_save_data(ws_t *w, size_t *size) {
 }
 uint8_t *ws_ieeprom(ws_t *w, size_t *size) { *size = (size_t)w->ieep_bytes; return w->ieep; }
 uint32_t ws_save_counter(const ws_t *w) { return w->save_wr; }
+
+/* ---------------------------------------------------------------- estados guardados (savestates)
+ * Solo el estado real de la maquina, campo a campo y en little endian (nada de punteros ni de cachés): CPU, puertos,
+ * RAM, SRAM/EEPROM, DMA, timers, sonido y la copia interna de la tabla de sprites. Al cargar se reconstruye lo derivado
+ * (bancos, tiles, paleta, escena). Se guarda entre frames. Formato versionado: otra version no se carga. */
+#define ST_MAGIC 0x56535357u           /* "WSSV" */
+#define ST_VERSION 1
+
+typedef struct { uint8_t *p; size_t n, cap; int err; } stw_t;
+static void stw(stw_t *s, const void *d, size_t n) {
+    if (s->p && s->n + n <= s->cap) memcpy(s->p + s->n, d, n);
+    else if (s->p) s->err = 1;
+    s->n += n;
+}
+static void stw8(stw_t *s, uint32_t v) { uint8_t b = (uint8_t)v; stw(s, &b, 1); }
+static void stw16(stw_t *s, uint32_t v) { uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 8) }; stw(s, b, 2); }
+static void stw32(stw_t *s, uint32_t v) { uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) }; stw(s, b, 4); }
+
+typedef struct { const uint8_t *p; size_t n, pos; int err; } str_t;
+static void str_(str_t *s, void *d, size_t n) {
+    if (s->pos + n > s->n) { s->err = 1; memset(d, 0, n); return; }
+    memcpy(d, s->p + s->pos, n); s->pos += n;
+}
+static uint32_t str8(str_t *s) { uint8_t b; str_(s, &b, 1); return b; }
+static uint32_t str16(str_t *s) { uint8_t b[2]; str_(s, b, 2); return b[0] | (b[1] << 8); }
+static uint32_t str32(str_t *s) { uint8_t b[4]; str_(s, b, 4); return b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24); }
+
+/* SRAM: el tamano declarado, pero al menos la ventana de 64 KB (un juego puede escribir fuera del chip dentro de ella) */
+static uint32_t st_sram_len(const ws_t *w) { return w->sram_size ? (w->sram_size < 65536 ? 65536 : w->sram_size) : 65536; }
+
+static void state_io(ws_t *w, stw_t *o, str_t *in) {
+    /* una sola lista de campos para guardar (o != NULL) y cargar (in != NULL): no pueden desincronizarse */
+#define F8(x)  do { if (o) stw8(o, (x)); else (x) = str8(in); } while (0)
+#define F16(x) do { if (o) stw16(o, (x)); else (x) = str16(in); } while (0)
+#define F32(x) do { if (o) stw32(o, (uint32_t)(x)); else (x) = str32(in); } while (0)
+#define FB(p, n) do { if (o) stw(o, (p), (n)); else str_(in, (p), (n)); } while (0)
+    cpu_t *c = &w->c;
+    for (int i = 0; i < 8; i++) F16(c->r[i]);
+    for (int i = 0; i < 4; i++) F16(c->sr[i]);
+    F16(c->ip);
+    F8(c->cf); F8(c->pf); F8(c->af); F8(c->zf); F8(c->sf); F8(c->of); F8(c->df); F8(c->iff); F8(c->tf);
+    F8(c->halted);
+    F32(c->cyc); F32(w->cyc_debt);
+    F8(w->irq_status); F16(w->keys); F32(w->line);
+    FB(w->io, 256);
+    FB(w->iram, 65536);
+    FB(w->sram, st_sram_len(w));
+    FB(w->ieep, (size_t)w->ieep_bytes);
+    FB(w->ceep, (size_t)w->ceep_bytes);
+    F16(w->ie_rd); F16(w->ce_rd); F8(w->ie_prot); F8(w->ce_wen);
+    F32(w->sd_src); F32(w->sd_len); F32(w->sd_acc);
+    F16(w->hb_cnt); F16(w->vb_cnt);
+    for (int i = 0; i < 4; i++) { F16(w->sctr[i]); F8(w->spos[i]); }
+    F16(w->lfsr); F32(w->sw_div); F32(w->sw_cnt);
+    F32(w->a_cyc_rem); F32(w->a_acc);
+    F32(w->dc_l); F32(w->dc_r); F32(w->dcp_l); F32(w->dcp_r);
+    FB(w->spr_lat, sizeof w->spr_lat); F8(w->spr_lat_n[0]); F8(w->spr_lat_n[1]); F8(w->spr_cur);
+#undef F8
+#undef F16
+#undef F32
+#undef FB
+}
+
+size_t ws_state_save(ws_t *w, uint8_t *buf, size_t cap) {
+    stw_t o = { buf, 0, cap, 0 };
+    stw32(&o, ST_MAGIC); stw32(&o, ST_VERSION);
+    stw8(&o, (uint32_t)w->color); stw32(&o, w->rom_banks); stw32(&o, w->sram_size);
+    stw32(&o, (uint32_t)w->ieep_bytes); stw32(&o, (uint32_t)w->ceep_bytes);
+    state_io(w, &o, NULL);
+    return (buf && o.err) ? 0 : o.n;
+}
+
+int ws_state_load(ws_t *w, const uint8_t *buf, size_t len) {
+    str_t in = { buf, len, 0, 0 };
+    if (str32(&in) != ST_MAGIC) return -1;
+    if (str32(&in) != ST_VERSION) return -2;
+    /* tiene que ser la misma ROM (o al menos el mismo hardware y memoria de partida) */
+    if ((int)str8(&in) != w->color || str32(&in) != w->rom_banks || str32(&in) != w->sram_size ||
+        (int)str32(&in) != w->ieep_bytes || (int)str32(&in) != w->ceep_bytes) return -3;
+    if (len != ws_state_save(w, NULL, 0)) return -4;   /* comprobado antes de tocar nada: nunca queda a medias */
+    state_io(w, NULL, &in);
+    if (in.err || in.pos != len) return -4;
+    /* reconstruir lo derivado */
+    w->c.chk = 1; w->c.ovr = -1;
+    remap(w);
+    w->il_armed = 0; w->il_ip = 0xFFFF;
+    w->tinit = 0; w->scene.all_dirty = 1; w->pvalid = 0; w->tpending = 0;
+    memset(w->dpage, 7, sizeof w->dpage);
+    w->spr_newlatch = 0;
+    w->a_r = w->a_w;                                    /* el sonido pendiente era del estado anterior */
+    w->save_wr++;                                       /* la partida (SRAM) puede haber cambiado */
+    return 0;
+}

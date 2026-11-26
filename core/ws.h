@@ -120,6 +120,12 @@ uint8_t *ws_ieeprom(ws_t *w, size_t *size);
 /* Cambia cada vez que el juego escribe en su memoria de partida (SRAM, EEPROM del cartucho o EEPROM interna). */
 uint32_t ws_save_counter(const ws_t *w);
 
+/* Estados guardados (savestates), entre frames. ws_state_save con buf NULL devuelve el tamano necesario; devuelve los
+ * bytes escritos (0 si no cabe). ws_state_load: 0 = ok, <0 = no es un estado (-1), otra version (-2), otra ROM (-3),
+ * datos cortos o sobrantes (-4). Sin comprimir: eso lo hace el frontend. */
+size_t ws_state_save(ws_t *w, uint8_t *buf, size_t cap);
+int ws_state_load(ws_t *w, const uint8_t *buf, size_t len);
+
 /* SRAM de cartucho (para guardar partidas). */
 uint8_t *ws_sram(ws_t *w);
 size_t ws_sram_size(const ws_t *w);

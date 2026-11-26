@@ -22,7 +22,8 @@ int ui_browser(char *path, size_t n, const ws_t *bg);
 /* Disco con una sola ROM en la raiz (sin carpetas): devuelve 1 y su ruta, para arrancarla sin explorador. */
 int ui_single_rom(char *path, size_t n);
 
-enum { PM_CONTINUE, PM_RESET, PM_BROWSER, PM_EXIT };
+enum { PM_CONTINUE, PM_RESET, PM_BROWSER, PM_EXIT, PM_STATE_SAVE, PM_STATE_LOAD };
+extern int ui_state_slot;                /* ranura de estado elegida en el menu (para PM_STATE_*) */
 int ui_pause(const ws_t *ws, int vertical);
 
 /* Mensaje en una caja. wait = esperar A/START/B. bg como arriba. */

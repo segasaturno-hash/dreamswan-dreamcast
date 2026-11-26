@@ -1,11 +1,11 @@
 # wsdc - Makefile para KallistiOS (requiere entorno KOS activo: source environ.sh)
 TARGET = wsdc.elf
-OBJS = dc/main.o dc/gpu.o dc/osd.o dc/audio.o dc/input.o dc/ui.o dc/save.o dc/cdrom_hd.o dc/bench.o core/ws.o
+OBJS = dc/main.o dc/gpu.o dc/osd.o dc/audio.o dc/input.o dc/ui.o dc/save.o dc/state.o dc/vmufile.o dc/cdrom_hd.o dc/bench.o core/ws.o
 ZLIB_INC = $(KOS_BASE)/../kos-ports/zlib/inst/include
 
 # -fbuiltin: KOS compila con -fno-builtin y entonces cada memcpy/memcmp pequeno es una llamada
 # EXTRA: -DWSDC_AUTOTEST (botones automaticos para probar en Flycast), -DWS_DCPROF (tiempos por la consola serie)
-KOS_CFLAGS += -O3 -fbuiltin -ffast-math -fomit-frame-pointer -fno-strict-aliasing -std=gnu11 -Icore -I$(ZLIB_INC) $(EXTRA)
+KOS_CFLAGS += -O3 -fbuiltin -ffast-math -fomit-frame-pointer -fno-strict-aliasing -std=gnu11 -Wno-format-truncation -Icore -I$(ZLIB_INC) $(EXTRA)
 # las ROMs se eligen en el explorador (/cd, /rd, /pc); para un disco: ./make-disc.sh carpeta_roms salida
 
 # Pruebas sin disco: make ROMDISK=ruta/juego.ws mete la ROM en un romdisk (/rd/game.ws) dentro del .elf

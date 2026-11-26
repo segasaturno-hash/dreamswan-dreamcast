@@ -16,6 +16,7 @@
 #include "input.h"
 #include "ui.h"
 #include "save.h"
+#include "state.h"
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
 #ifdef WSDC_ROMDISK
@@ -82,6 +83,7 @@ static int load_rom(const char *path) {
         for (int i = (int)strlen(title) - 1; i >= 0 && title[i] == ' '; i--) title[i] = 0;
         save_attach(g_ws, dst, (size_t)n, title);
         save_load();
+        state_attach(g_ws, save_file_id(), title);   /* estados guardados: ranuras de este juego */
     }
     ws_set_scene_mode(g_ws, 1);
     ws_set_scene_band_limit(g_ws, 64);   /* parallax por lineas: ~47 bandas en Makaimura; con 32 caia a software */
@@ -191,6 +193,12 @@ static int run_game(void) {
             int r = ui_pause(g_ws, vertical);
             audio_pause(0);
             if (r == PM_RESET) { ws_reset(g_ws); ws_set_scene_mode(g_ws, 1); ws_set_scene_band_limit(g_ws, 64); gpu_reset(); }
+            if (r == PM_STATE_SAVE || r == PM_STATE_LOAD) {
+                int ok = 1;
+                const char *m = r == PM_STATE_SAVE ? state_save(ui_state_slot) : state_load(ui_state_slot, &ok);
+                if (r == PM_STATE_LOAD && ok) gpu_reset();      /* paleta y tiles se vuelven a subir */
+                g_msg = m; g_msg_until = timer_us_gettime64() + 3000000;
+            }
             if (r == PM_BROWSER || r == PM_EXIT) return r;
             next = timer_us_gettime64();
             st.t0 = next; st.wait = 0; st.emu = st.vid = 0;
@@ -291,6 +299,48 @@ int main(int argc, char **argv) {
         }
     }
     for (;;) thd_sleep(1000);
+#endif
+#ifdef WSDC_STATETEST
+    /* Estados en la Dreamcast. 1: juega 600 frames, guarda en la ranura 1 (memoria + VMU), sigue 300 (hash H1),
+     * carga desde memoria y repite los 300 (debe dar H1). 2 (otro arranque): carga desde la VMU y repite (H1 otra vez). */
+    {
+        extern uint16_t bench_script(int f);
+        if (load_rom("/rd/game.ws")) {
+            const int N = 600, M = 300;
+            int ok;
+            uint32_t h;
+#define STHASH(H) do { static int16_t ab[8192 * 2]; H = 2166136261u; \
+                for (int i = N; i < N + M; i++) { ws_set_input(g_ws, bench_script(i)); ws_run_frame(g_ws); \
+                    int got = ws_audio_read(g_ws, ab, 8192); const uint8_t *b = (const uint8_t *)ab; \
+                    for (int q = 0; q < got * 4; q++) { H ^= b[q]; H *= 16777619u; } } \
+                for (int r = 0; r < 8; r++) { H ^= ws_reg(g_ws, r); H *= 16777619u; } \
+                for (uint32_t a = 0; a < 65536; a++) { H ^= ws_peek(g_ws, a); H *= 16777619u; } } while (0)
+            if (WSDC_STATETEST == 1) {
+                for (int i = 0; i < N; i++) { ws_set_input(g_ws, bench_script(i)); ws_run_frame(g_ws); }
+                uint64_t t0 = timer_us_gettime64();
+                const char *m = state_save(0);
+                printf("[statetest] guardar: %s (%llu us)\n", m, (unsigned long long)(timer_us_gettime64() - t0));
+                ws_audio_clear(g_ws);       /* sonido acumulado de los 600 frames (no se leyo): no es parte del estado */
+                uint32_t h1; STHASH(h1);
+                t0 = timer_us_gettime64();
+                m = state_load(0, &ok);
+                printf("[statetest] cargar de memoria: %s (%llu us)\n", m, (unsigned long long)(timer_us_gettime64() - t0));
+                STHASH(h);
+                printf("[statetest] H1 %08lx, tras cargar %08lx: %s\n", (unsigned long)h1, (unsigned long)h, h == h1 ? "IGUAL" : "DISTINTO");
+                save_detach();                                      /* espera a la escritura de la VMU */
+                const char *vm = save_take_message();
+                printf("[statetest] VMU: %s\n", vm ? vm : "(sin mensaje)");
+            } else {
+                uint64_t t0 = timer_us_gettime64();
+                const char *m = state_load(0, &ok);
+                printf("[statetest] cargar de la VMU: %s (%llu ms)\n", m, (unsigned long long)(timer_us_gettime64() - t0) / 1000);
+                STHASH(h);
+                printf("[statetest] tras cargar de la VMU: %08lx\n", (unsigned long)h);
+            }
+#undef STHASH
+        }
+        for (;;) thd_sleep(1000);
+    }
 #endif
     char path[256];
     int first = 1;

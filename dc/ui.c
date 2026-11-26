@@ -10,6 +10,7 @@
 #include "osd.h"
 #include "input.h"
 #include "audio.h"
+#include "state.h"
 
 /* Arranque: 240p, original x1 (pixeles exactos ocupando mas pantalla en una tele), sin contador de FPS */
 settings_t g_set = { VIEW_X1, 0, 0, 0, 1 };
@@ -256,19 +257,30 @@ void ui_set_video(int lowres) {
     if (lowres && g_set.view == VIEW_X2) { g_set.view = VIEW_X1; gpu_set_view(g_set.view); }
 }
 
+int ui_state_slot;                       /* ranura elegida para guardar/cargar estado (0..STATE_SLOTS-1) */
+
 int ui_pause(const ws_t *ws, int vertical) {
-    enum { I_CONT, I_VIDEO, I_VIEW, I_FPS, I_SWAP, I_ROT, I_RESET, I_ROM, I_EXIT, I_N };
-    static const char *label[I_N] = { "Continuar", "Modo de vídeo", "Pantalla", "Mostrar FPS", "Intercambiar A/B",
-                                      "Giro (vertical)", "Reiniciar juego", "Cargar otra ROM", "Salir al menu de la consola" };
-    int sel = 0;
+    enum { I_CONT, I_SSAVE, I_SLOAD, I_VIDEO, I_VIEW, I_FPS, I_SWAP, I_ROT, I_RESET, I_ROM, I_EXIT, I_N };
+    static const char *label[I_N] = { "Continuar", "Guardar estado", "Cargar estado", "Modo de vídeo", "Pantalla",
+                                      "Mostrar FPS", "Intercambiar A/B", "Giro (vertical)", "Reiniciar juego",
+                                      "Cargar otra ROM", "Salir al menu de la consola" };
+    static int sel;                          /* se recuerda: guardar/cargar seguidos sin bajar cada vez */
+    int confirm = 0;                         /* 1 = la proxima A sobrescribe la ranura ocupada */
     pad_t p;
     ui_wait_release(ws);
+    state_scan();                            /* que ranuras hay ya en la VMU */
     for (;;) {
         input_read(&p);
         int k = input_nav(&p);
-        if (k & K_UP) sel = (sel + I_N - 1) % I_N;
-        if (k & K_DOWN) sel = (sel + 1) % I_N;
+        if (k & K_UP) { sel = (sel + I_N - 1) % I_N; confirm = 0; }
+        if (k & K_DOWN) { sel = (sel + 1) % I_N; confirm = 0; }
         int d = (k & K_RIGHT) ? 1 : (k & K_LEFT) ? -1 : (k & K_A) ? 1 : 0;
+        if ((sel == I_SSAVE || sel == I_SLOAD) && (k & (K_LEFT | K_RIGHT))) {
+            ui_state_slot = (ui_state_slot + STATE_SLOTS + ((k & K_RIGHT) ? 1 : -1)) % STATE_SLOTS;
+            confirm = 0;
+            d = 0;
+        }
+        if (sel == I_SSAVE || sel == I_SLOAD) d = 0;    /* A en estas dos ejecuta (abajo), no cambia valor */
         if (d) {
             switch (sel) {
             case I_VIDEO:
@@ -290,6 +302,11 @@ int ui_pause(const ws_t *ws, int vertical) {
         }
         if (k & (K_A | K_START)) {
             if (sel == I_CONT) break;
+            if (sel == I_SSAVE) {
+                if (state_used(ui_state_slot) && !confirm) confirm = 1;          /* ocupada: pedir otra pulsacion */
+                else { ui_wait_release(ws); return PM_STATE_SAVE; }
+            }
+            if (sel == I_SLOAD && state_used(ui_state_slot)) { ui_wait_release(ws); return PM_STATE_LOAD; }
             if (sel == I_RESET) { ui_wait_release(ws); return PM_RESET; }
             if (sel == I_ROM) { ui_wait_release(ws); return PM_BROWSER; }
             if (sel == I_EXIT) return PM_EXIT;
@@ -297,15 +314,17 @@ int ui_pause(const ws_t *ws, int vertical) {
         if (k & K_B) break;
 
         frame_open(ws);
-        box(110, 64, 530, 416);
-        osd_text_c(320, 76, C_TITLE, "Pausa");
+        box(110, 52, 530, 456);
+        osd_text_c(320, 62, C_TITLE, "Pausa");
         for (int i = 0; i < I_N; i++) {
-            float y = 112 + i * 28;
-            if (i == sel) osd_rect(122, y - 3, 518, y + 25, C_SEL);
-            uint32_t col = (i == I_ROT && !vertical) ? C_GREY : C_TEXT;
+            float y = 96 + i * 26;
+            if (i == sel) osd_rect(122, y - 2, 518, y + 25, C_SEL);
+            uint32_t col = (i == I_ROT && !vertical) || (i == I_SLOAD && !state_used(ui_state_slot)) ? C_GREY : C_TEXT;
             osd_text(134, y, col, label[i]);
             const char *v = NULL;
+            char slotv[24];
             switch (i) {
+            case I_SSAVE: case I_SLOAD: snprintf(slotv, sizeof slotv, "Ranura %d", ui_state_slot + 1); v = slotv; break;
             case I_VIDEO: v = g_set.lowres ? "240p" : "480"; break;
             case I_VIEW: v = view_name[g_set.view]; break;
             case I_FPS: v = g_set.show_fps ? "Sí" : "No"; break;
@@ -315,7 +334,13 @@ int ui_pause(const ws_t *ws, int vertical) {
             }
             if (v) { char b[40]; snprintf(b, sizeof b, "< %s >", v); osd_text(506 - osd_text_w(b), y, i == sel ? C_DIR : C_GREY, b); }
         }
-        osd_text_c(320, 380, C_GREY, "A: elegir   izq./der.: cambiar   B: volver");
+        if (sel == I_SSAVE || sel == I_SLOAD) {                 /* que hay en la ranura */
+            char info[80];
+            if (confirm) snprintf(info, sizeof info, "Ranura %d ocupada: A otra vez para sobrescribir", ui_state_slot + 1);
+            else state_desc(ui_state_slot, info, sizeof info);
+            osd_text_c(320, 390, confirm ? C_ERR : C_DIR, info);
+        }
+        osd_text_c(320, 422, C_GREY, "A: elegir   izq./der.: cambiar   B: volver");
         frame_close();
     }
     ui_wait_release(ws);
