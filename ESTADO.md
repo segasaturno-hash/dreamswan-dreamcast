@@ -40,6 +40,20 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-26: partidas en la VMU (commit 5a6f3ea)
+- `dc/save.c`: fichero /vmu/<puerto><ranura>/WS<CRC32 de la ROM> con cabecera VMS (icono "WS", titulo); se abre con
+  O_META (si no, fs_vmu de KOS 2.2 quita/pone su propia cabecera). Contenido: "WSDC", version, longitudes, CRC y
+  zlib(SRAM o EEPROM del cartucho + EEPROM interna). Makaimura: 32.896 -> ~410 bytes (3 bloques).
+- Carga al arrancar el juego (antes de emular). Guardado automatico: contador del nucleo `ws_save_counter` (escrituras
+  en SRAM y EEPROM); tras 2 s sin escrituras (o 60 s seguidos) y como mucho uno cada 20 s; si el CRC no cambia no se
+  escribe. Siempre al abrir el menu, al cambiar de ROM y al salir. Escribir en la VMU tarda ~1,1 s (Flycast): va en un
+  hilo (thd_create) con su copia del paquete; el juego no se para (medido: 76 FPS, 0 huecos de audio durante la escritura).
+- Nucleo: el banco de SRAM (puerto 0xC1) se limita al tamano del chip (antes, con 0xC1=0xFF un juego de 32 KB escribia en
+  el banco 7 del bufer y esa partida no se habria guardado). Hashes de regresion identicos.
+- Prueba: EXTRA="-DWSDC_SAVETEST=1 -DWSDC_SEED=n" escribe un patron y guarda; =2 (otro arranque) carga y compara. OK.
+- Tipos de guardado en GoodWSx: 179 juegos SRAM 32 KB, 43 SRAM 8 KB, 54 EEPROM, 11 SRAM 128-512 KB, 86 sin guardado.
+- Pendiente: ver el icono en el gestor de la BIOS real; savestates; ajustes del emulador en la VMU.
+
 ## 2026-11-25 (3): primer juego de WonderSwan COLOR - Riviera (8 MB, color, SRAM 0x02) - a velocidad completa
 ROM en ~/wsdc_roms/riviera.wsc (no va al repo). GDI de prueba con los dos juegos: disc2.sh (scratchpad) / make-disc.sh.
 - CPU: Riviera gastaba el 58 % en `inc word [02E4] ; test byte [0315],1 ; jnz` (contador aleatorio esperando al vblank,

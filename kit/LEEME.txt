@@ -37,9 +37,18 @@ VIDEO
   Arranca en 240p (320x240), ideal para televisores de tubo por RGB, componente o
   compuesto. Con cable VGA usa el modo 480 desde el menu.
 
+PARTIDAS
+  Los juegos que guardan partida (SRAM o EEPROM del cartucho) la guardan en la primera
+  VMU que encuentre: un fichero por juego ("WS" + codigo), con icono y el nombre del juego.
+  Se carga sola al arrancar el juego y se guarda sola unos segundos despues de que el
+  juego la escriba (en segundo plano, sin parar el juego), y siempre al abrir el menu,
+  al cambiar de ROM o al salir. Arriba aparece "Partida guardada en la VMU".
+  Consejo: despues de guardar dentro del juego, espera a ver ese aviso (o abre el menu)
+  antes de apagar la consola.
+
 LIMITACIONES
-  Aun no guarda partidas en la VMU. Probado en Flycast; en consola real puede ir mas
-  justo en las zonas con mas carga.
+  Probado en Flycast; en consola real puede ir mas justo en las zonas con mas carga.
+  No hay estados guardados (savestates) todavia.
 
 CREDITOS Y LICENCIAS
   wsdc: Alfonso "Ryo Suzuki" (SEGASaturno), con ayuda de Claude como asistente de
