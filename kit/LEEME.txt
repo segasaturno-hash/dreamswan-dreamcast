@@ -29,9 +29,9 @@ MANDOS
   A o Y = boton A; B o X = boton B; START = START.
   Juegos verticales: cruceta = cruceta Y; stick y botones frontales = cruceta X;
   L = boton B; R = boton A.
-  MENU: manten START un momento (o L+R+START): modo de video 240p / 480,
-  tamano de pantalla, intercambiar A/B, giro, contador de FPS, reiniciar,
-  cargar otra ROM.
+  MENU: manten START un momento (o L+R+START): guardar/cargar estado,
+  modo de video 240p / 480, tamano de pantalla, intercambiar A/B, giro,
+  contador de FPS, reiniciar, cargar otra ROM.
 
 VIDEO
   Arranca en 240p (320x240), ideal para televisores de tubo por RGB, componente o
@@ -46,9 +46,21 @@ PARTIDAS
   Consejo: despues de guardar dentro del juego, espera a ver ese aviso (o abre el menu)
   antes de apagar la consola.
 
+ESTADOS GUARDADOS (SAVESTATES)
+  En el menu: "Guardar estado" y "Cargar estado". Hay 3 ranuras por juego; elige la
+  ranura con izquierda/derecha y pulsa A. Si la ranura ya tiene algo, pide pulsar A
+  otra vez para confirmar.
+  El estado se guarda al instante en memoria (cargarlo es inmediato) y se copia en la
+  VMU en segundo plano ("Estado guardado en la VMU" cuando acaba, unos 2 s). Al
+  apagar, quedan los de la VMU y se pueden cargar otro dia.
+  Ocupan unos 17 bloques en Makaimura y unos 33 en Riviera (la VMU tiene 200). Si no
+  cabe, el estado se queda solo en memoria y te avisa.
+  Ojo: el estado incluye la partida del cartucho. Si cargas un estado antiguo, la
+  partida guardada dentro del juego vuelve tambien a como estaba entonces.
+  Un estado de otro juego o de una version distinta de wsdc no se carga (te avisa).
+
 LIMITACIONES
   Probado en Flycast; en consola real puede ir mas justo en las zonas con mas carga.
-  No hay estados guardados (savestates) todavia.
 
 CREDITOS Y LICENCIAS
   wsdc: Alfonso "Ryo Suzuki" (SEGASaturno), con ayuda de Claude como asistente de

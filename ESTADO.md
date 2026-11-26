@@ -40,6 +40,24 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-26 (2): estados guardados / savestates (commit c32cdc0)
+- Nucleo: `ws_state_save(w, buf, cap)` (buf NULL = tamano) y `ws_state_load` -> "WSSV" v1, serializado campo a campo en
+  little endian (no se copia el struct: punteros y caches se rehacen al cargar). Cabecera con color, bancos de ROM y
+  tamanos de SRAM/EEPROM: un estado de otro juego da -3, otra version -2, longitud mala -4, y NO toca la maquina.
+  Incluye CPU, IRAM 64 KB, puertos, SRAM/EEPROM, DMA, timers, sonido (contadores, LFSR, filtros), sprites latcheados.
+  Tras cargar: remap, caches de tiles/paletas sucias, ring de audio vaciado. Sin comprimir ~132 KB.
+- `tests/test_state.c` (Makaimura y Riviera, escena y software, 6 puntos hasta el frame 2700): guardar, seguir 600 frames
+  y comparar con un nucleo nuevo que carga el estado -> hashes IGUALES. Tambien rechazos -2/-3/-4.
+- DC: `dc/vmufile.c` (capa comun con vmufs: leer, paquete VMS, escritura en hilo que antes comprueba si cabe) usada por
+  `save.c` y `state.c`. 3 ranuras por juego: en memoria y en la VMU como "WS<CRC8>S<n>"; envoltorio "WSSZ" v1 + longitud
+  + CRC32 + hora RTC + zlib nivel 1. Makaimura ~8,5 KB (18 bloques), Riviera ~16 KB (~33).
+- Menu: "Guardar estado"/"Cargar estado", ranura con izquierda/derecha, A dos veces si la ranura esta ocupada; linea de
+  estado con fecha y bloques. Medido en Flycast: guardar 38 ms (antes 316: la comprobacion de espacio leia el directorio
+  de la VMU en el hilo principal, ahora va en el hilo de escritura), cargar de memoria 13 ms, de la VMU 0,58 s; copia a
+  la VMU 2,2 s en segundo plano. Hash tras cargar (memoria y VMU tras reiniciar) = hash al guardar.
+- Prueba: EXTRA="-DWSDC_STATETEST=1" (fase 1 guarda/carga/compara) y =2 (otro arranque, carga de la VMU).
+- Ojo (documentado en el LEEME): el estado incluye la SRAM; cargar uno viejo rebobina tambien la partida del cartucho.
+
 ## 2026-11-26: partidas en la VMU (commit 5a6f3ea)
 - `dc/save.c`: fichero /vmu/<puerto><ranura>/WS<CRC32 de la ROM> con cabecera VMS (icono "WS", titulo); se abre con
   O_META (si no, fs_vmu de KOS 2.2 quita/pone su propia cabecera). Contenido: "WSDC", version, longitudes, CRC y
@@ -52,7 +70,7 @@ sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado
   el banco 7 del bufer y esa partida no se habria guardado). Hashes de regresion identicos.
 - Prueba: EXTRA="-DWSDC_SAVETEST=1 -DWSDC_SEED=n" escribe un patron y guarda; =2 (otro arranque) carga y compara. OK.
 - Tipos de guardado en GoodWSx: 179 juegos SRAM 32 KB, 43 SRAM 8 KB, 54 EEPROM, 11 SRAM 128-512 KB, 86 sin guardado.
-- Pendiente: ver el icono en el gestor de la BIOS real; savestates; ajustes del emulador en la VMU.
+- Pendiente: ver el icono en el gestor de la BIOS real; ajustes del emulador en la VMU.
 
 ## 2026-11-25 (3): primer juego de WonderSwan COLOR - Riviera (8 MB, color, SRAM 0x02) - a velocidad completa
 ROM en ~/wsdc_roms/riviera.wsc (no va al repo). GDI de prueba con los dos juegos: disc2.sh (scratchpad) / make-disc.sh.
