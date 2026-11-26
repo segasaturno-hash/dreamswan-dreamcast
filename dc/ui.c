@@ -13,7 +13,7 @@
 #include "state.h"
 
 /* Arranque: 240p, original x1 (pixeles exactos ocupando mas pantalla en una tele), sin contador de FPS */
-settings_t g_set = { VIEW_X1, 0, 0, 0, 1 };
+settings_t g_set = { VIEW_X1, 0, 0, 1, 1 };   /* verticales en antihorario: asi sale la imagen derecha */
 
 /* colores ARGB */
 #define C_BG      0xFF141C2Cu

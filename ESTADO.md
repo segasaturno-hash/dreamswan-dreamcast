@@ -40,6 +40,20 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-26 (6): lote 4, giro vertical y prioridad de sprites
+- Giro: con la proyeccion de proj.h, GPU_ROT_CW deja los verticales CABEZA ABAJO (comprobado aplicando la formula a
+  capturas de Beat Mania y Digimon WSC). Por defecto ahora rot_ccw = 1. Los mapeos de cruceta estaban cruzados:
+  CCW -> sh 1 (arriba = Y2, abajo = Y4), CW -> sh 3; comprobado en el menu de Beat Mania (Y4 baja el cursor, X3
+  confirma, X4 vuelve). Antes el defecto (CW + sh 1) tenia la cruceta bien y la imagen al reves.
+- Prioridad de sprites como el hardware (Mednafen): entre sprites gana el indice menor y despues se compara con el FG.
+  draw_sprites usa `taken[]`. Escena: `spr_conflict()` busca (al empezar el frame y en la linea 142, con la tabla
+  latcheada) pixeles opacos de un sprite "detras" con indice menor sobre uno "delante"; desde esa linea, respaldo
+  (spr_conf). Final Fantasy (menu de oficios) tenia 805 frames con pixeles mal en dc/gpu.c; ahora 0.
+- Lote 4: Digimon Medley, Digital Partner, Dokodemo Hamster 1 y 3, Dragonball, D's Garage 21, Engacho!, Fever Sankyo,
+  Final Fantasy, Final Fantasy II. 42 ROMs (lotes 1-4 + Makaimura + Riviera) con test_gpu: 0 px. Makaimura/Riviera iguales.
+- sweep_sheet.py gira los verticales (antihorario) y sweep.sh hace una hoja extra vNN con SWEEP_ALLKEYS.
+- Siguiente: lote 5 desde Final Fantasy IV. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote04.
+
 ## 2026-11-26 (5): lote 3 de compatibilidad y cuatro arreglos
 - Densha de Go! 2, Dicing Knight Period, Digimon Adventure Anode Tamer, D1 Tamers, Tag Tamers, D Project, Digimon
   Digital Monsters (mono y WSC), Digimon Tamers Battle Spirit y Brave Tamer: todos avanzan; PVR = software (0 px).

@@ -8,7 +8,7 @@ typedef struct {
     int view;        /* VIEW_* (proj.h) */
     int show_fps;
     int swap_ab;
-    int rot_ccw;     /* juegos verticales: 0 = girar en sentido horario, 1 = antihorario */
+    int rot_ccw;     /* juegos verticales: 1 = antihorario (imagen derecha, por defecto), 0 = horario (cabeza abajo) */
     int lowres;      /* 0 = 640x480, 1 = 320x240 (240p en RGB/compuesto) */
 } settings_t;
 extern settings_t g_set;

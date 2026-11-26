@@ -5,8 +5,9 @@
  * VERTICAL (la consola se sujeta girada; la cruceta hace de grupo Y y los botones frontales de grupo X):
  *   cruceta -> Y1..Y4 girado con la pantalla   stick y botones frontales (Y arriba, B derecha, A abajo, X izq.) -> X1..X4
  *   L -> B, R -> A, START -> START
- *   Girar la imagen 90 grados en sentido horario equivale a que la WonderSwan se sujeta girada 90 grados al reves: lo
- *   que en la consola es "arriba" (Y1) queda a la izquierda. Por eso arriba en la cruceta = Y2, derecha = Y3, etc.
+ *   La imagen derecha es la girada en sentido ANTIHORARIO (u = y, v = 224 - x; comprobado con capturas de Beat Mania y
+ *   Digimon WSC): ahi el "arriba" de la pantalla es la derecha de la WonderSwan (Y2), la derecha es Y3, abajo Y4 e
+ *   izquierda Y1 (comprobado en el menu de Beat Mania: Y4 baja el cursor). En horario, al reves (arriba = Y4).
  * L + R + START abre el menu (en vertical L y R son B y A, pero los tres a la vez no se usan jugando). */
 #include <kos.h>
 #include <string.h>
@@ -83,7 +84,7 @@ uint16_t input_to_ws(const pad_t *p, int rot, int swap_ab) {
         wa = (b & (CONT_A | CONT_Y)) != 0;
         wb = (b & (CONT_B | CONT_X)) != 0;
     } else {
-        int sh = rot == GPU_ROT_CW ? 1 : 3;
+        int sh = rot == GPU_ROT_CCW ? 1 : 3;                              /* arriba de la pantalla -> Y2 (CCW) / Y4 (CW) */
         k |= dirs_rot(du, dr, dd, dl, sh) << 4;                           /* grupo Y */
         k |= dirs_rot(su || (b & CONT_Y), sr || (b & CONT_B), sd || (b & CONT_A), sl || (b & CONT_X), sh);  /* grupo X */
         wa = p->rtrig > 128;

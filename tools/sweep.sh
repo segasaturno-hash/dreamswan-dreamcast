@@ -16,5 +16,10 @@ while IFS=$'\t' read -r short name; do
   timeout 300 "$OUT/sweep" "$D/$short" "$FR" "$OUT/$id.rgb" > "$OUT/$id.txt" 2> "$OUT/$id.err" || echo "  SALIDA $?"
   sed 's/^/  /' "$OUT/$id.txt"
   echo "  PVR: $(timeout 600 "$OUT/test_gpu" "$D/$short" 1800 0 | tail -1)"
-  python3 tools/sweep_sheet.py "$OUT/$id.rgb" "$OUT/$id.png" "$id $name"
+  v=$(grep -q 'vertical=1' "$OUT/$id.txt" && echo v || true)
+  python3 tools/sweep_sheet.py "$OUT/$id.rgb" "$OUT/$id.png" "$id $name" $v
+  if [ -n "$v" ]; then                                  # vertical: otra pasada pulsando cada boton por turno
+    SWEEP_ALLKEYS=1 "$OUT/sweep" "$D/$short" "$FR" "$OUT/v$id.rgb" > /dev/null 2>&1 || true
+    python3 tools/sweep_sheet.py "$OUT/v$id.rgb" "$OUT/v$id.png" "$id $name (todos los botones)" v
+  fi
 done < "$D/lista.txt"

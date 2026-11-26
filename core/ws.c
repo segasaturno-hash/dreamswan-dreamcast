@@ -129,6 +129,7 @@ struct ws {
     uint32_t rtc_base;            /* RTC del cartucho: segundos (hora local) al empezar + frames emulados */
     uint32_t rtc_frames;
     uint8_t rtc_idx;              /* campo siguiente de la lectura de fecha/hora (comando 0x15) */
+    uint8_t spr_conf;             /* escena: primera linea con sprites que la PVR no puede ordenar (255 = ninguna) */
     uint32_t badop_n;             /* opcodes sin implementar ejecutados (diagnostico) y el primero */
     uint8_t badop_op; uint16_t badop_cs, badop_ip;
     uint16_t fb[WS_STRIDE * WS_H] __attribute__((aligned(32)));
@@ -1121,7 +1122,11 @@ static void draw_sprites(ws_t *w, int y, int m, uint32_t trmask, uint16_t *line,
     /* ventana de sprites (puerto 0x00 bit 3): cada sprite elige con el bit 12 de su atributo si se ve dentro (0) o fuera (1) */
     int swin = (w->io[0x00] & 8) != 0, sx1 = w->io[0x0C], sx2 = w->io[0x0E];
     int syin = y >= w->io[0x0D] && y <= w->io[0x0F];
-    for (int i = n - 1; i >= 0; i--) {
+    /* Como el hardware: entre sprites gana el de indice mas bajo (taken), y solo despues ese pixel se compara con el FG
+     * segun su bit de prioridad (si queda detras de un FG opaco se ve el FG, no otro sprite de debajo). */
+    uint8_t taken[WS_W];
+    memset(taken, 0, sizeof taken);
+    for (int i = 0; i < n; i++) {
         const uint8_t *s = tab + i * 4;
         int ry = (y - s[2]) & 255;
         if (ry >= 8) continue;
@@ -1137,6 +1142,8 @@ static void draw_sprites(ws_t *w, int y, int m, uint32_t trmask, uint16_t *line,
             int c = (pix >> (28 - 4 * (hf ? 7 - px : px))) & 15;
             if (c == 0 && tr) continue;
             if (swin && ((attr & 0x1000) != 0) == (syin && x >= sx1 && x <= sx2)) continue;
+            if (taken[x]) continue;
+            taken[x] = 1;
             if (!over && opq[x]) continue;
             line[x] = pc[c];
         }
@@ -1412,10 +1419,61 @@ static int map_dirty(ws_t *w) {
     return dirty;
 }
 
+/* Escena: la PVR pinta sprites detras del FG, FG y sprites delante, en ese orden. Si un sprite "detras" con indice
+ * menor tapa en algun pixel opaco a uno "delante" (Final Fantasy, menu de oficios), el hardware ensena el de detras (o el
+ * FG) y la PVR el de delante. Devuelve la primera linea >= from donde pasa (o 255): desde ahi, respaldo por software. */
+static int spr_conflict(ws_t *w, int set, int from) {
+    const uint8_t *tab = w->spr_lat[set];
+    int n = w->spr_lat_n[set], best = 255;
+    int m = w->color ? (w->io[0x60] & 0xE0) : 0;
+    uint32_t trmask = cmode(w) ? 0xFFFFu : 0xF0F0u;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *a = tab + i * 4;
+        uint16_t aa = a[0] | (a[1] << 8);
+        if (aa & 0x2000) continue;                                  /* L: detras del FG */
+        int ay = a[2] >= 249 ? a[2] - 256 : a[2], ax = a[3] >= 249 ? a[3] - 256 : a[3];
+        if ((a[2] >= 144 && a[2] <= 248) || (a[3] >= 224 && a[3] <= 248)) continue;
+        for (int j = i + 1; j < n; j++) {
+            const uint8_t *b = tab + j * 4;
+            uint16_t ba = b[0] | (b[1] << 8);
+            if (!(ba & 0x2000)) continue;                           /* H: delante, indice mayor */
+            if ((b[2] >= 144 && b[2] <= 248) || (b[3] >= 224 && b[3] <= 248)) continue;
+            int by = b[2] >= 249 ? b[2] - 256 : b[2], bx = b[3] >= 249 ? b[3] - 256 : b[3];
+            int dx = bx - ax;
+            if (dx <= -8 || dx >= 8 || by - ay <= -8 || by - ay >= 8) continue;
+            int y0 = ay > by ? ay : by, y1 = (ay < by ? ay : by) + 8;
+            if (y0 < from) y0 = from;
+            if (y1 > WS_H) y1 = WS_H;
+            for (int y = y0; y < y1 && y < best; y++) {
+                int mk[2];
+                for (int k = 0; k < 2; k++) {
+                    const uint8_t *sp = k ? b : a;
+                    uint16_t at = k ? ba : aa;
+                    int sy = k ? by : ay, ry = y - sy;
+                    int pal = 8 + ((at >> 9) & 7), tr = (trmask >> pal) & 1;
+                    uint32_t pix = tile_pix(w, at & 0x1FF, (at & 0x8000) ? 7 - ry : ry, m);
+                    int msk = 0;
+                    for (int px = 0; px < 8; px++) {
+                        int c = (pix >> (28 - 4 * ((at & 0x4000) ? 7 - px : px))) & 15;
+                        if (c || !tr) msk |= 1 << px;
+                    }
+                    mk[k] = msk;
+                    (void)sp;
+                }
+                int ov = dx >= 0 ? (mk[0] & (mk[1] << dx)) : ((mk[0] << -dx) & mk[1]);
+                if (ov) { best = y; break; }
+            }
+        }
+    }
+    return best;
+}
+
 static void scene_line(ws_t *w, int l) {
     ws_scene_t *sc = &w->scene;
     if (sc->sw_from < WS_H) { render_line(w, l); return; }
     int fallback = 0, why = 1, mf = 0, pch = 0;
+    if (l == 0) w->spr_conf = (uint8_t)spr_conflict(w, w->spr_cur, 0);
+    else if (l == 142) w->spr_conf = (uint8_t)spr_conflict(w, w->spr_cur, 142);   /* copia nueva de la tabla */
     if (l == 0) {
         tiles_sync(w);
         refresh_pal(w);
@@ -1444,6 +1502,7 @@ static void scene_line(ws_t *w, int l) {
             if (band_open(w, l)) fallback = 1;
         }
     }
+    if (!fallback && l >= w->spr_conf) { fallback = 1; why = 1; }   /* sprites que la PVR no puede ordenar */
     if (fallback) {
         /* la banda en curso (si la hay y no estaba ya cerrada) acaba en l */
         if (w->bopen) { sc->band[sc->nbands - 1].y1 = (uint8_t)l; band_finalize(w, sc->nbands - 1); w->bopen = 0; }

@@ -27,8 +27,9 @@ VERSIONES PROBADAS
 MANDOS
   Juegos horizontales: cruceta = cruceta X; stick o L+cruceta = cruceta Y;
   A o Y = boton A; B o X = boton B; START = START.
-  Juegos verticales: cruceta = cruceta Y; stick y botones frontales = cruceta X;
-  L = boton B; R = boton A.
+  Juegos verticales: la imagen sale girada y derecha (se detecta solo); "Giro" en el
+  menu le da la vuelta si hiciera falta. Cruceta = cruceta Y; stick y botones
+  frontales = cruceta X; L = boton B; R = boton A.
   MENU: manten START un momento (o L+R+START): guardar/cargar estado,
   modo de video 240p / 480, tamano de pantalla, intercambiar A/B, giro,
   contador de FPS, reiniciar, cargar otra ROM.
