@@ -40,6 +40,20 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-26 (3): barrido de compatibilidad, lote 1 (commit 0129fe9)
+- `tools/sweep.sh` (D=carpeta con ROMs cortas + lista.txt, OUT=salida): `tests/sweep.c` 1 min por ROM con botones
+  automaticos (cabecera, imagenes distintas por tramo = congelado, % de audio, opcodes no implementados, 8 capturas ->
+  `tools/sweep_sheet.py`) y `test_gpu` (dc/gpu.c contra software). SWEEP_ALLKEYS=1 pulsa cada boton por turno.
+- OJO: `test_scene` usa un rasterizador de referencia sin paleta B: da diferencias falsas. Fiarse de `test_gpu`.
+- Lote 1 = 10 primeras comerciales del GoodWSx (sin PD ni [f]/[o]/[T]): Alchemist Marie & Elie, Anaza Hebun, Anchor
+  Field Z, Arc The Lad, Armored Unit, Bakusou Dekatora Densetsu, Digimon Frontier, Beat Mania, Blue Wing Blitz, Bokan
+  Densetsu. Todos arrancan y avanzan; 0 opcodes no implementados; PVR = software (0 px) en los 10.
+- Arreglos: HLT despierta con IRQ habilitada aunque IF=0 (Dekatora hacia CLI+HLT: negro y mudo); `render_line` no
+  limpiaba `opq` con solo sprites (lectura sin inicializar; logo de Bokan). Hashes de Makaimura/Riviera iguales.
+- Resultados y capturas en E:\Claude CODE carpeta\wsdc\compatibilidad\lote01. Siguiente: lote 2 desde "Card Captor Sakura".
+- Nota: el `uint64_t` sobre dpage+0x20 en tiles_midframe esta desalineado a 8 (UBSan); en SH4 son 2 lecturas de 32 bits
+  alineadas a 4, funciona, pero ojo si cambia el struct.
+
 ## 2026-11-26 (2): estados guardados / savestates (commit c32cdc0)
 - Nucleo: `ws_state_save(w, buf, cap)` (buf NULL = tamano) y `ws_state_load` -> "WSSV" v1, serializado campo a campo en
   little endian (no se copia el struct: punteros y caches se rehacen al cargar). Cabecera con color, bancos de ROM y
