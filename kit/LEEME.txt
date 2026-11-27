@@ -62,6 +62,8 @@ ESTADOS GUARDADOS (SAVESTATES)
 
 LIMITACIONES
   Probado en Flycast; en consola real puede ir mas justo en las zonas con mas carga.
+  ROMs de mas de 8 MB no caben en la memoria de la Dreamcast (16 MB en total): en el set
+  completo solo Beat Mania (16 MB). El programa avisa y no la mete en el disco.
 
 CREDITOS Y LICENCIAS
   wsdc: Alfonso "Ryo Suzuki" (SEGASaturno), con ayuda de Claude como asistente de
