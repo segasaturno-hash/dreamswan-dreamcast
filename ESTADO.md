@@ -40,6 +40,11 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (11): lote 12 (15 juegos)
+- G Gen Gather Beat 2, Mono-Eye Gundams, Gashapon Senki, Senkaiden 1/2, Sennou Millenium, Shaman King, Shanghai Pocket,
+  Shin Nihon Pro Wrestling, Shogi Touryuumon, Side Pocket, Slither Link, Soccer Yarou!, Soroban Gu, Sotsugyou: todos
+  bien, PVR = software. Sin arreglos. 155 ROMs probadas. Siguiente: lote 13 desde Space Invaders.
+
 ## 2026-11-27 (10): lote 11 (15 juegos)
 - Sangokushi II, Kerorikan, Ring Infinity, Robot Works, Rockman & Forte, Rockman EXE N1 / WS, Romancing Saga, RUN=DIM,
   Saint Seiya, Sangokushi, SD Gundam Emotional Jam / Operation U.C. / Eiyuuden Kishi / G Gen Gather Beat: todos bien,
