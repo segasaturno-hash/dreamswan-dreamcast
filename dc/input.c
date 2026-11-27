@@ -32,11 +32,13 @@ static void autotest(pad_t *p) {
         { 17000, 17100, CONT_START, 0, 0 }, { 21000, 21100, CONT_START, 0, 0 },
         { 22000, 25800, CONT_DPAD_RIGHT, 0, 0 },
         { 26000, 26300, CONT_START, 255, 255 },        /* menu de pausa */
-        { 27000, 27100, CONT_DPAD_DOWN, 0, 0 },        /* -> Modo de video */
-        { 27600, 27700, CONT_DPAD_RIGHT, 0, 0 },       /* 240p */
-        { 28200, 28300, CONT_DPAD_DOWN, 0, 0 },        /* -> Pantalla */
-        { 28800, 28900, CONT_DPAD_RIGHT, 0, 0 },       /* Original x1 */
-        { 29500, 29600, CONT_B, 0, 0 },                /* volver */
+        { 27000, 27100, CONT_DPAD_DOWN, 0, 0 },        /* -> Guardar estado */
+        { 27300, 27400, CONT_DPAD_DOWN, 0, 0 },        /* -> Cargar estado */
+        { 27600, 27700, CONT_DPAD_DOWN, 0, 0 },        /* -> Copiar partida */
+        { 27900, 28000, CONT_DPAD_DOWN, 0, 0 },        /* -> Opciones */
+        { 28300, 28400, CONT_A, 0, 0 },                /* abrir Opciones */
+        { 29300, 29400, CONT_B, 0, 0 },                /* volver a la pausa */
+        { 29700, 29800, CONT_B, 0, 0 },                /* volver al juego */
         { 30500, 40000, CONT_DPAD_RIGHT, 0, 0 },
     };
     for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++)

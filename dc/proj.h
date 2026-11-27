@@ -11,7 +11,9 @@
 #define VIEW_X1   1           /* resolucion original, pixel a pixel (224x144) */
 #define VIEW_X2   2           /* original x2 (448x288), pixeles exactos */
 #define VIEW_FULL 3           /* estirada a toda la pantalla (640x480) */
-#define VIEW_COUNT 4
+#define VIEW_SAFE 4           /* tele de tubo: lo mas grande posible dentro del 90 % central (zona segura del overscan) */
+#define VIEW_COUNT 5
+#define SAFE_AREA 0.9f
 
 #define PROJ_W 224.0f
 #define PROJ_H 144.0f
@@ -31,6 +33,7 @@ static inline void proj_make_scr(proj_t *p, int rot, int view, float sw, float s
     case VIEW_X1: sx = sy = 1.0f; break;
     case VIEW_X2: sx = sy = 2.0f; break;
     case VIEW_FULL: sx = sw / w; sy = sh / h; break;
+    case VIEW_SAFE: { float a = SAFE_AREA * sw / w, b = SAFE_AREA * sh / h; sx = sy = a < b ? a : b; } break;
     default: { float a = sw / w, b = sh / h; sx = sy = a < b ? a : b; } break;
     }
     p->rot = rot; p->sx = sx; p->sy = sy;

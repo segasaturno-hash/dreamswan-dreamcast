@@ -30,22 +30,40 @@ MANDOS
   Juegos verticales: la imagen sale girada y derecha (se detecta solo); "Giro" en el
   menu le da la vuelta si hiciera falta. Cruceta = cruceta Y; stick y botones
   frontales = cruceta X; L = boton B; R = boton A.
-  MENU: manten START un momento (o L+R+START): guardar/cargar estado,
-  modo de video 240p / 480, tamano de pantalla, intercambiar A/B, giro,
-  contador de FPS, reiniciar, cargar otra ROM.
+  MENU: manten START un momento (o L+R+START): guardar/cargar estado, copiar la
+  partida a la VMU, Opciones, reiniciar, cargar otra ROM, salir.
+  OPCIONES: modo de video 240p / 480, pantalla, contador de FPS, intercambiar A/B,
+  giro, partidas en la VMU, idioma, y "Guardar ajustes en la VMU" (1 bloque; sin eso
+  las opciones vuelven a las de fabrica al apagar).
+
+IDIOMA
+  El emulador arranca en ingles. Opciones > Language > Español, y despues
+  "Save settings to VMU" / "Guardar ajustes en la VMU" para que lo recuerde.
 
 VIDEO
   Arranca en 240p (320x240), ideal para televisores de tubo por RGB, componente o
   compuesto. Con cable VGA usa el modo 480 desde el menu.
+  Pantalla:
+    Original x1 / x2   pixeles exactos (x2 solo en 480).
+    Ajustada / Completa  llena la pantalla (VGA, teles planas); Completa estira.
+    Segura TV (CRT)    lo mas grande posible dentro del 90 % central: las teles de tubo
+                       recortan los bordes (overscan) y asi no se pierde nada. Con
+                       juegos verticales en 240p tiene que encoger un poco la imagen
+                       (224 -> 216 lineas); en 480 se ve mejor.
 
 PARTIDAS
-  Los juegos que guardan partida (SRAM o EEPROM del cartucho) la guardan en la primera
-  VMU que encuentre: un fichero por juego ("WS" + codigo), con icono y el nombre del juego.
-  Se carga sola al arrancar el juego y se guarda sola unos segundos despues de que el
-  juego la escriba (en segundo plano, sin parar el juego), y siempre al abrir el menu,
-  al cambiar de ROM o al salir. Arriba aparece "Partida guardada en la VMU".
-  Consejo: despues de guardar dentro del juego, espera a ver ese aviso (o abre el menu)
-  antes de apagar la consola.
+  Los juegos que guardan partida (SRAM o EEPROM del cartucho) pueden copiarla en la
+  primera VMU que encuentre: un fichero por juego ("WS" + codigo), con icono y nombre.
+  La primera vez que un juego guarda, el emulador PREGUNTA si quieres copiarla en la VMU
+  y cuantos bloques ocupa. Si dices que si, a partir de ahi se copia sola unos segundos
+  despues de cada guardado (en segundo plano), y al abrir el menu, cambiar de ROM o salir.
+  Si dices que no, no vuelve a preguntar hasta la proxima vez que arranques el juego; en
+  el menu esta "Copiar partida a la VMU" para hacerlo cuando quieras.
+  Opciones > Partidas en la VMU: Preguntar (de fabrica), Siempre (sin preguntar) o
+  Nunca (la partida se pierde al apagar).
+  Si el juego ya tiene partida en la VMU, se carga al arrancar y se actualiza sola.
+  Consejo: despues de guardar dentro del juego, espera al aviso "Partida guardada en la
+  VMU" (o abre el menu) antes de apagar la consola.
 
 ESTADOS GUARDADOS (SAVESTATES)
   En el menu: "Guardar estado" y "Cargar estado". Hay 3 ranuras por juego; elige la

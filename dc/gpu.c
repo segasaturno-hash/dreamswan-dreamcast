@@ -137,6 +137,13 @@ void gpu_set_video(int lowres) {
     pvr_wait_render_done();
     gpu_shutdown();
     vid_set_mode(lowres ? DM_320x240 : DM_640x480, PM_RGB565);
+    if (lowres && vid_mode && vid_mode->cable_type != CT_VGA && !(vid_mode->flags & VID_PAL)) {
+        /* El 320x240 NTSC de KOS empieza la imagen en la linea 24 de 262: las ultimas lineas caen en el borrado
+         * vertical (no se ven ni en una tele) y arriba sobra borde. Se sube 7 lineas para centrarla. */
+        vid_mode_t m = *vid_mode;
+        m.bitmapy -= 7; m.bordery1 -= 7; m.bordery2 -= 7;
+        vid_set_mode_ex(&m);
+    }
     g_lowres = lowres;
     g_sw = lowres ? 320.0f : 640.0f; g_sh = lowres ? 240.0f : 480.0f;
     gpu_init();

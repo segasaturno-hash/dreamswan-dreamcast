@@ -48,14 +48,14 @@ static int load_rom(const char *path) {
     for (int i = 0; i < 8; i++) ui_loading(nm, 0);            /* da tiempo a que la AICA suene en silencio */
     /* fs_read de KOS directo (no stdio): fread pasa por un bufer de 1 KB y el disco acaba leyendose sector a sector */
     file_t f = fs_open(path, O_RDONLY);
-    if (f == FILEHND_INVALID) { ui_message("Error", "No se puede abrir el fichero", 1, NULL); return 0; }
+    if (f == FILEHND_INVALID) { ui_message("Error", TR("Cannot open the file", "No se puede abrir el fichero"), 1, NULL); return 0; }
     long n = (long)fs_total(f);
-    if (n < 0x10000 || n > (16 << 20)) { fs_close(f); ui_message("Error", "No parece una ROM de WonderSwan", 1, NULL); return 0; }
+    if (n < 0x10000 || n > (16 << 20)) { fs_close(f); ui_message("Error", TR("Not a WonderSwan ROM", "No parece una ROM de WonderSwan"), 1, NULL); return 0; }
     size_t cap = ws_rom_alloc_size((size_t)n);
     /* el nucleo anterior suelta su ROM antes: con ROMs grandes no caben dos a la vez */
     if (g_ws) { save_detach(); ws_destroy(g_ws); g_ws = NULL; }
     uint8_t *buf = memalign(32, cap);   /* alineado: KOS solo lee varios sectores de golpe a bufer alineado a 32 */
-    if (!buf) { fs_close(f); ui_message("Error", "No hay memoria para la ROM", 1, NULL); return 0; }
+    if (!buf) { fs_close(f); ui_message("Error", TR("Not enough memory for this ROM", "No hay memoria para la ROM"), 1, NULL); return 0; }
     memset(buf, 0xFF, cap - (size_t)n);
     uint8_t *dst = buf + (cap - (size_t)n);
     long done = 0;
@@ -69,7 +69,7 @@ static int load_rom(const char *path) {
     }
     fs_close(f);
     printf("wsdc: leidos %ld KB en %llu ms\n", done >> 10, (unsigned long long)(timer_ms_gettime64() - t0));
-    if (done != n) { free(buf); ui_message("Error", "Lectura incompleta", 1, NULL); return 0; }
+    if (done != n) { free(buf); ui_message("Error", TR("Read error", "Lectura incompleta"), 1, NULL); return 0; }
     g_ws = ws_create();
     {   /* .wsc = consola Color aunque la cabecera diga mono (hay juegos solo-Color con ese bit a 0) */
         char ext[8] = "";
@@ -79,7 +79,7 @@ static int load_rom(const char *path) {
     }
     if (!g_ws || ws_load_rom_owned(g_ws, buf, cap)) {
         free(buf); ws_destroy(g_ws); g_ws = NULL;
-        ui_message("Error", "ROM no valida o sin memoria", 1, NULL);
+        ui_message("Error", TR("Invalid ROM or out of memory", "ROM no válida o sin memoria"), 1, NULL);
         return 0;
     }
     {   /* partida en la VMU: el juego se identifica por el CRC32 de la ROM; titulo = nombre sin etiquetas */
@@ -116,6 +116,16 @@ static uint64_t g_hint_until;          /* aviso "manten START" al empezar un jue
 static const char *g_msg;              /* aviso de la VMU (cargada, guardada, error) */
 static uint64_t g_msg_until;
 
+/* Un juego acaba de guardar y aun no tiene partida en la VMU: preguntar antes de ocupar bloques. */
+static void ask_vmu(void) {
+    if (!save_needs_answer()) return;
+    char m2[64];
+    snprintf(m2, sizeof m2, TR("Copy it to the VMU? (%d blocks)", "¿Copiarla a la VMU? (%d bloques)"), save_blocks());
+    audio_pause(1);
+    save_answer(ui_ask(TR("Game saved", "Partida guardada"), TR("This game saved its progress.", "El juego ha guardado la partida."), m2, g_ws));
+    audio_pause(0);
+}
+
 static void msg_check(void) {
     const char *m = save_take_message();
     if (m) { g_msg = m; g_msg_until = timer_us_gettime64() + 3000000; }
@@ -128,7 +138,7 @@ static void draw_osd(void) {
         osd_text_c(320, 43, 0xFFFFE070, g_msg);
     }
     if (timer_us_gettime64() < g_hint_until) {
-        const char *h = "Menú: mantén START (o L+R+START)";
+        const char *h = TR("Menu: hold START (or L+R+START)", "Menú: mantén START (o L+R+START)");
         int w = osd_text_w(h);
         osd_rect(320 - w / 2 - 10, 438, 320 + w / 2 + 10, 438 + OSD_CH + 6, 0xB0000000);
         osd_text_c(320, 441, 0xFFFFFFFF, h);
@@ -192,10 +202,12 @@ static int run_game(void) {
         if (start_now) { if (++st_frames >= 45) { long_start = 1; st_frames = 0; } }   /* ~0,75 s */
         else { if (st_frames > 0) st_tap = 6; st_frames = 0; }
         save_poll();
+        if (save_needs_answer()) { ask_vmu(); next = timer_us_gettime64(); }
         msg_check();
         if (input_menu_combo(&pad) || long_start) {
             st_frames = 0; st_tap = 0; g_hint_until = 0;
             save_flush();                              /* al abrir el menu la partida queda en la VMU */
+            ask_vmu();
             msg_check();
             audio_pause(1);
             int r = ui_pause(g_ws, vertical);
@@ -207,6 +219,7 @@ static int run_game(void) {
                 if (r == PM_STATE_LOAD && ok) gpu_reset();      /* paleta y tiles se vuelven a subir */
                 g_msg = m; g_msg_until = timer_us_gettime64() + 3000000;
             }
+            if (r == PM_GAME_SAVE) { const char *m = save_force(); if (m) { g_msg = m; g_msg_until = timer_us_gettime64() + 3000000; } }
             if (r == PM_BROWSER || r == PM_EXIT) return r;
             next = timer_us_gettime64();
             st.t0 = next; st.wait = 0; st.emu = st.vid = 0;
@@ -278,6 +291,10 @@ int main(int argc, char **argv) {
 #endif
 #ifdef WSDC_BENCH
     { extern void bench_main(void); bench_main(); for (;;) thd_sleep(1000); }
+#endif
+    ui_settings_load();            /* opciones guardadas en la VMU (si el usuario las guardo) */
+#ifdef WSDC_TESTSET
+    g_set.lang = 1; g_set.view = WSDC_TESTSET;   /* pruebas: espanol y un modo de pantalla concreto */
 #endif
     gpu_init();                    /* inicia la PVR con sus parametros propios (no llamar a pvr_init_defaults) */
     gpu_set_view(g_set.view);

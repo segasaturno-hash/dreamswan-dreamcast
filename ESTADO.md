@@ -40,6 +40,20 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (2): ingles por defecto, permiso para la VMU, 240p centrado, modo seguro para tele de tubo
+- Idioma: `TR("en", "es")` (dc/ui.h) en todos los textos; g_set.lang 0 = ingles por defecto. Opciones > Language.
+- Menu de pausa nuevo: Continuar, Guardar/Cargar estado, Copiar partida a la VMU, Opciones (submenu: video, pantalla,
+  FPS, A/B, giro, partidas en la VMU, idioma, guardar ajustes), Reiniciar, Otra ROM, Salir.
+- Partidas: g_set.vmu_save = Preguntar (defecto) / Siempre / Nunca. Con Preguntar, un juego sin fichero en la VMU no lo
+  crea solo: save_needs_answer() -> main pregunta con ui_ask ("Copy it to the VMU? (N blocks)", save_blocks()).
+  Si ya tiene fichero, se actualiza sola. "Copiar partida a la VMU" = save_force(). Probado en Flycast con Bokan.
+- Ajustes en la VMU: fichero WSDC_CFG (1 bloque) solo con "Guardar ajustes en la VMU"; se leen al arrancar.
+- 240p NTSC: el modo de KOS pone la imagen en la linea 24 de 262 y las ultimas lineas caian en el borrado (en Flycast
+  15 lineas de borde arriba y 0 abajo con un vertical). gpu_set_video sube bitmapy/bordery 7 lineas (vid_set_mode_ex);
+  ahora ~8 y 8. VGA y PAL sin tocar.
+- VIEW_SAFE ("Segura TV (CRT)"): lo mas grande dentro del 90 % central. Vertical en 240p: 216 lineas (encoge).
+- WSDC_TESTSET=n (pruebas): espanol y pantalla n al arrancar. Autotest: abre el menu nuevo y Opciones.
+
 ## 2026-11-27: prueba en Flycast de verticales; Beat Mania no cabe
 - Beat Mania (16 MB, 256 bancos de 64 KB todos distintos: datos reales, PCM) no cabe en los 16 MB de la Dreamcast:
   "No hay memoria para la ROM". Es la unica ROM > 8 MB del set. El kit la avisa y la descarta (commit 5592574).
