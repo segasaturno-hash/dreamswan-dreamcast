@@ -40,6 +40,13 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (10): lote 11 (15 juegos)
+- Sangokushi II, Kerorikan, Ring Infinity, Robot Works, Rockman & Forte, Rockman EXE N1 / WS, Romancing Saga, RUN=DIM,
+  Saint Seiya, Sangokushi, SD Gundam Emotional Jam / Operation U.C. / Eiyuuden Kishi / G Gen Gather Beat: todos bien,
+  PVR = software. Sin arreglos. 140 ROMs probadas. RUN=DIM usa DMA de sonido (emulado). Ring Infinity PCM con silencios.
+- A medir en Flycast (respaldo frecuente): Clock Tower, Crazy Climber, Crash Gear Turbo, Mingle Magnet, SD Gundam Eiyuuden.
+- Siguiente: lote 12 desde SD Gundam Eiyuuden Musha Densetsu / G Generation Gather Beat 2.
+
 ## 2026-11-27 (9): lote 10 (15 juegos)
 - Mr. Driller, Namco Super Wars, Naruto, Nazo Ou Pocket, Evangelion Shito Ikusei, Nice On, Nobunaga no Yabo, Oekaki Logic,
   Pocket Fighter, Doraemon, Pro Mahjong Kiwame, Puyo Puyo Tsu, Puzzle Bobble, Rainbow Islands, Raku Jongg: todos bien,
