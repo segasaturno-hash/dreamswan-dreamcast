@@ -40,6 +40,15 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (6): lote 7 (15 juegos)
+- Hanafuda Shiyou Yo, Hanjyuku Hero, Harobots, Hataraku Chocobo, HxH Greed Island / Ichi O Tsugu Mono / Michibi Kareshi
+  Mono / Sorezore no Ketsui, Inu Yasha (3), Itou Jun Uzumaki, Judgement Silversword, Bistro Recipe, Klonoa: todos
+  avanzan; PVR = software. Sin arreglos del nucleo.
+- Pendiente: Judgement Silversword (Rebirth, 512 KB, SRAM 256 KB usada como RAM con ~400k cambios de C1, CE=0) solo usa
+  el canal de ruido; el temporizador HBlank de su musica funciona (A2=03, cada 16 lineas). No es la SRAM a 00/FF. Oir en
+  Flycast/consola si tiene musica.
+- Siguiente: lote 8 desde Keiba Yosou Shien Shinkaron. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote07.
+
 ## 2026-11-27 (5): lote 6 (15 juegos) y dos arreglos de sonido
 - One Piece Treasure Wars 1/2, Front Mission, Ganso Jajamaru Kun, Crash Gear Turbo, Saiyuuki Retribution, Glocal
   Hexcite, Golden Axe, Gomoku Narabe, Gorakuoh TANGO!, Gransta Chronicle, Guilty Gear Petit 1/2, GunPey, GunPey Ex:
