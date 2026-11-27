@@ -40,6 +40,14 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (4): lote 5 de compatibilidad
+- Final Fantasy IV, Final Lap 2000, Final Lap Special, Fire Pro Wrestling, Fishing Freaks, Flash Koibito-kun, One Piece
+  Chopper / Grand Battle Swan Colloseum / Mezase Kaizoku Ou / Niji no Shima Densetsu: todos avanzan; PVR = software.
+- Arreglo: puerto serie 0xB3 sin emular. Final Lap 2000 esperaba el bit 2 (bufer de envio libre) tras el titulo.
+  Ahora lee (io & 0xF0) | 0x04 como Mednafen sin cable. Tambien lo leen Anchor Field Z, Armored Unit y Beat Mania
+  (cambian sus hashes; comprobados con capturas: bien). Makaimura/Riviera iguales.
+- Siguiente: lote 6 desde One Piece - Treasure Wars. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote05.
+
 ## 2026-11-27 (3): ROM paginada (Beat Mania, 16 MB) y rendimiento
 - Nucleo: `ws_load_rom_paged(w, size, huecos, lector, ctx)`: cache de bancos de 64 KB, lector externo; pg_get al mapear
   (remap / remap_seg), LRU por sello, nunca se expulsa un banco mapeado en una ventana. Sin coste para ROMs enteras.

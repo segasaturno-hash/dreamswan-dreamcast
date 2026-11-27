@@ -397,6 +397,9 @@ static uint8_t in8(ws_t *w, uint8_t p) {
     case 0xBA: return w->ie_rd & 0xFF;
     case 0xBB: return w->ie_rd >> 8;
     case 0xBE: return 0x03 | (w->ie_prot ? 0x80 : 0);
+    /* Puerto serie (cable link) sin nada conectado, como Mednafen: el bufer de envio siempre libre (bit 2) y nunca llega
+     * nada (bit 0 a 0). Final Lap 2000 espera ese bit 2 tras el titulo para mandar un byte; sin el se quedaba en negro. */
+    case 0xB3: return (w->io[0xB3] & 0xF0) | 0x04;
     case 0xC4: return w->ce_rd & 0xFF;
     case 0xC5: return w->ce_rd >> 8;
     case 0xC8: return w->ceep_bytes ? 0x03 : w->io[p];
