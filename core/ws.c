@@ -1731,8 +1731,9 @@ static void hb_tick(ws_t *w) {
     if ((c & 1) && w->hb_cnt) {
         if (--w->hb_cnt == 0) {
             raise_irq(w, 7);
+            /* sin repeticion el contador se queda a 0 pero el temporizador sigue activo (como Mednafen): escribir
+             * A4/A5 lo vuelve a armar. Glocal Hexcite arma asi su musica (antes se apagaba el bit y quedaba muda). */
             if (c & 2) w->hb_cnt = w->io[0xA4] | (w->io[0xA5] << 8);
-            else w->io[0xA2] &= ~1;
         }
     }
 }
@@ -1743,8 +1744,7 @@ static void vb_tick(ws_t *w) {
     if ((c & 4) && w->vb_cnt) {
         if (--w->vb_cnt == 0) {
             raise_irq(w, 5);
-            if (c & 8) w->vb_cnt = w->io[0xA6] | (w->io[0xA7] << 8);
-            else w->io[0xA2] &= ~4;
+            if (c & 8) w->vb_cnt = w->io[0xA6] | (w->io[0xA7] << 8);   /* sin repeticion: igual que el de linea */
         }
     }
 }
@@ -1785,7 +1785,9 @@ static void snd_sample(ws_t *w, int adv) {
         }
         if (c == 3 && (ctl & 0x80)) s = (w->lfsr & 1) ? 15 : 0;
         else {
-            const uint8_t *tb = w->iram + (((w->io[0x8F] & 0x3F) << 6) + c * 16);
+            /* tablas de onda en 0x8F * 64: los 8 bits (hasta 0x3FC0, dentro de los 16 KB). Antes se cortaba a 6 bits y
+             * Guilty Gear Petit 1/2 (0x84) y Saiyuuki Retribution (0x88) leian otra zona: sin musica. */
+            const uint8_t *tb = w->iram + (((uint32_t)w->io[0x8F] << 6) + c * 16);
             uint8_t b = tb[w->spos[c] >> 1];
             s = (w->spos[c] & 1) ? b >> 4 : b & 15;
         }

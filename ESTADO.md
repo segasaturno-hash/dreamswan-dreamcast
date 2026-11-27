@@ -40,6 +40,17 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (5): lote 6 (15 juegos) y dos arreglos de sonido
+- One Piece Treasure Wars 1/2, Front Mission, Ganso Jajamaru Kun, Crash Gear Turbo, Saiyuuki Retribution, Glocal
+  Hexcite, Golden Axe, Gomoku Narabe, Gorakuoh TANGO!, Gransta Chronicle, Guilty Gear Petit 1/2, GunPey, GunPey Ex:
+  todos avanzan y suenan; PVR = software en las 65 ROMs probadas hasta ahora.
+- Sonido: tablas de onda en io[0x8F] << 6 con los 8 bits (antes & 0x3F): GG Petit 1/2 (0x84), Saiyuuki (0x88) mudos;
+  Front Mission y Dragonball suenan mas completos.
+- Temporizadores HBlank/VBlank sin repeticion: ya no se apaga el bit de activacion al llegar a 0 (Mednafen); escribir
+  A4/A5 lo rearma. Glocal Hexcite arma asi su musica. Makaimura/Riviera iguales.
+- Pendiente: Crash Gear Turbo cae a software en 940/1800 frames (como Clock Tower y Crazy Climber): medir en Flycast.
+- Siguiente: lote 7 desde Hanafuda Shiyou Yo. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote06.
+
 ## 2026-11-27 (4): lote 5 de compatibilidad
 - Final Fantasy IV, Final Lap 2000, Final Lap Special, Fire Pro Wrestling, Fishing Freaks, Flash Koibito-kun, One Piece
   Chopper / Grand Battle Swan Colloseum / Mezase Kaizoku Ou / Niji no Shima Densetsu: todos avanzan; PVR = software.
