@@ -40,6 +40,12 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (7): lote 8 (15 juegos)
+- Keiba Yosou, Gundam Giren no Yabou / Seed / Vol.1 / Vol.3, Kinnikuman (2), Kiss Yori, Kosodate Quiz, Kurupara!, Kyoso Uma
+  Ikusei, Langrisser Millenium, Last Alive, LastStand, Lode Runner: todos avanzan; PVR = software. Sin arreglos.
+- Last Alive: PCM por 0x89 (~160 muestras/frame); tras la intro todas 0x80 = silencio real (comprobado).
+- 95 ROMs probadas. Siguiente: lote 9 desde Magical Drop. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote08.
+
 ## 2026-11-27 (6): lote 7 (15 juegos)
 - Hanafuda Shiyou Yo, Hanjyuku Hero, Harobots, Hataraku Chocobo, HxH Greed Island / Ichi O Tsugu Mono / Michibi Kareshi
   Mono / Sorezore no Ketsui, Inu Yasha (3), Itou Jun Uzumaki, Judgement Silversword, Bistro Recipe, Klonoa: todos
