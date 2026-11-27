@@ -84,6 +84,13 @@ int ws_load_rom(ws_t *w, const uint8_t *rom, size_t size);
  * leer la ROM AL FINAL del bufer, rellenar el principio con 0xFF y pasarlo; el nucleo se queda el bufer (free al destruir). */
 size_t ws_rom_alloc_size(size_t size);
 int ws_load_rom_owned(ws_t *w, uint8_t *buf, size_t alloc_size);
+/* ROM paginada, para ROMs que no caben enteras (Beat Mania, 16 MB, en los 16 MB de la Dreamcast): el nucleo guarda
+ * cache_banks bancos de 64 KB y pide los que falten a rd(ctx, banco, destino) (64 KB; 0 = ok). Los bancos son los de
+ * la imagen rellenada a potencia de 2 (ws_rom_alloc_size): la ROM ocupa el final, el relleno del principio es 0xFF.
+ * Un banco se pide al mapearlo (puertos C0-C3), nunca a mitad de una lectura. Minimo 16 huecos. */
+typedef int (*ws_bank_reader)(void *ctx, uint32_t bank, uint8_t *dst);
+int ws_load_rom_paged(ws_t *w, size_t size, int cache_banks, ws_bank_reader rd, void *ctx);
+uint32_t ws_rom_misses(const ws_t *w);         /* bancos leidos con rd (fallos de la cache) */
 void ws_reset(ws_t *w);
 
 void ws_set_input(ws_t *w, uint16_t buttons);
@@ -97,6 +104,9 @@ void ws_set_scene_mode(ws_t *w, int on);
 void ws_set_skip_render(ws_t *w, int on);
 /* Maximo de bandas por frame antes de caer al respaldo por software (1..144, por defecto 32). */
 void ws_set_scene_band_limit(ws_t *w, int n);
+/* Escena, no exacto: un tile reescrito en lineas seguidas (copia partida entre lineas) se junta en una version en vez de
+ * pasar el frame a software. Las 1-3 lineas de la copia ven el tile entero. Beat Mania: 2658 -> 388 frames por software. */
+void ws_set_scene_tile_merge(ws_t *w, int on);
 const ws_scene_t *ws_scene(const ws_t *w);
 const uint8_t *ws_tile_indices(const ws_t *w, int tile);   /* 8x8 indices de color de un tile (solo pruebas) */
 size_t ws_tile_pvr_offset(int tile);

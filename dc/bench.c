@@ -6,6 +6,14 @@
 uint16_t bench_script(int f);
 uint16_t bench_script(int f) {
     enum { X1 = 1, X2 = 2, X4 = 8, START = 256, A = 512, B = 1024 };
+#ifdef WSDC_SCRIPT_BM
+    /* Beat Mania (tests/test_paged.c): titulo, menus con X3 hasta una cancion, luego teclas variadas */
+    if (f < 800) return 0;
+    if (f < 806) return START;
+    if (f < 3600) return (f % 150) < 6 ? 4 : 0;
+    static const uint16_t keys[] = { A, B, X1, X2, X4, 16, 32, 64, 128 };
+    return (f % 9) < 3 ? keys[(f / 9) % 9] : 0;
+#endif
     if (f % 300 >= 290 && f < 2400) return START;
     if (f < 1500) return 0;
     uint16_t k = 0;

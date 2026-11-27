@@ -45,13 +45,11 @@ foreach ($r in $Roms) {
 }
 if ($lista.Count -eq 0) { Write-Host "No hay ninguna ROM .ws / .wsc"; exit 1 }
 
-# La Dreamcast tiene 16 MB de RAM: una ROM de mas de 8 MB (solo Beat Mania, 16 MB) no cabe junto al emulador.
-$grandes = @($lista | Where-Object { (Get-Item -LiteralPath $_).Length -gt 8MB })
-foreach ($g in $grandes) {
-    Write-Host "  [X]  $(Split-Path $g -Leaf)  -> demasiado grande ($([math]::Round((Get-Item -LiteralPath $g).Length / 1MB)) MB): no cabe en la memoria de la Dreamcast, no se incluye" -ForegroundColor Red
-    [void]$lista.Remove($g)
+# La Dreamcast tiene 16 MB de RAM: una ROM de mas de 8 MB (solo Beat Mania, 16 MB) no cabe entera; el emulador la
+# lee del disco por partes (bancos de 64 KB) segun la necesita.
+foreach ($g in @($lista | Where-Object { (Get-Item -LiteralPath $_).Length -gt 8MB })) {
+    Write-Host "  [i]  $(Split-Path $g -Leaf)  -> ROM grande ($([math]::Round((Get-Item -LiteralPath $g).Length / 1MB)) MB): se leera del disco por partes; puede ir algo justa de velocidad" -ForegroundColor Yellow
 }
-if ($lista.Count -eq 0) { Write-Host "No queda ninguna ROM que quepa"; exit 1 }
 
 Write-Host ""
 Write-Host "Comprobando ROMs..."

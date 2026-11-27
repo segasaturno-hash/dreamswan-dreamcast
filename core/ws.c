@@ -59,6 +59,15 @@ struct ws {
     uint8_t dummy[65536];
     uint8_t *rom;
     uint32_t rom_banks;           /* potencia de 2 */
+    /* ROM paginada (ws_load_rom_paged): rom = NULL y los bancos de 64 KB viven en una cache de pg_n huecos que se
+     * rellena con pg_rd bajo demanda. Un banco mapeado en alguna ventana (pg_segbank) no se expulsa nunca. */
+    uint8_t *pg_mem;
+    int pg_n;
+    ws_bank_reader pg_rd; void *pg_ctx;
+    int16_t pg_slot[256];         /* banco -> hueco (-1 = no esta) */
+    int16_t pg_bank[256];         /* hueco -> banco (-1 = libre) */
+    uint32_t pg_stamp[256], pg_clock, pg_miss;
+    int32_t pg_segbank[16];
     uint32_t sram_size;
 
     /* EEPROM: interna (puertos BA-BE; 128 B mono, 2 KB color) y de cartucho (C4-C8; segun tipo de guardado) */
@@ -98,7 +107,8 @@ struct ws {
     uint8_t tcacheB[1024 * 64];   /* version B de los tiles cambiados a mitad de frame (atlas B) */
     uint8_t temptyB[1024];
     uint8_t tvb[1024];            /* banda desde la que aplica la version B de cada tile (0xFF = solo A) */
-    uint8_t tpending;             /* hay tiles cambiados a mitad de frame pendientes de pasar al atlas A */
+    uint8_t tvbline[1024];        /* linea de la ultima escritura de esa version B */
+    uint8_t tile_merge;           /* ws_set_scene_tile_merge: juntar reescrituras de un tile en lineas seguidas */    uint8_t tpending;             /* hay tiles cambiados a mitad de frame pendientes de pasar al atlas A */
     uint8_t tmode, tinit;
     uint8_t sig[20];
     int scene_on;
@@ -188,12 +198,40 @@ AI void wr16s(ws_t *w, cpu_t *c, int seg, uint16_t off, uint16_t v) {
     wr8(w, phys(w, c, seg, (uint16_t)(off + 1)), v >> 8);
 }
 
+/* Banco de la ROM paginada: de la cache, o se lee ahora (el juego espera; con lectores de disco es un tiron). */
+static uint8_t *pg_get(ws_t *w, uint32_t bank) {
+    int sl = w->pg_slot[bank];
+    if (sl < 0) {
+        int best = -1;
+        for (int i = 0; i < w->pg_n; i++) {
+            if (w->pg_bank[i] < 0) { best = i; break; }
+            int pinned = 0;
+            for (int k = 2; k < 16; k++) if (w->pg_segbank[k] == w->pg_bank[i]) { pinned = 1; break; }
+            if (!pinned && (best < 0 || w->pg_stamp[i] < w->pg_stamp[best])) best = i;
+        }
+        sl = best;
+        if (w->pg_bank[sl] >= 0) w->pg_slot[w->pg_bank[sl]] = -1;
+        uint8_t *dst = w->pg_mem + ((uint32_t)sl << 16);
+        if (w->pg_rd(w->pg_ctx, bank, dst) < 0) memset(dst, 0xFF, 65536);
+        w->pg_bank[sl] = (int16_t)bank; w->pg_slot[bank] = (int16_t)sl;
+        w->pg_miss++;
+    }
+    w->pg_stamp[sl] = ++w->pg_clock;
+    return w->pg_mem + ((uint32_t)sl << 16);
+}
+
 static void remap(ws_t *w) {
     uint32_t mask = w->rom_banks - 1;
     w->segp[0] = w->iram;
     {   /* SRAM: el chip ignora los bits de banco que le sobran (32 KB: cualquier banco es el mismo chip) */
         uint32_t nb = w->sram_size > 65536 ? w->sram_size >> 16 : 1;
         w->segp[1] = w->sram + (((uint32_t)w->io[0xC1] & (nb - 1) & 7) << 16);
+    }
+    if (w->pg_mem) {                                   /* paginada: primero se fijan los bancos (no se expulsan), luego se piden */
+        for (int s = 2; s < 16; s++)
+            w->pg_segbank[s] = (int32_t)((s == 2 ? w->io[0xC2] : s == 3 ? w->io[0xC3] : (((w->io[0xC0] & 0x0F) << 4) | s)) & mask);
+        for (int s = 2; s < 16; s++) w->segp[s] = pg_get(w, (uint32_t)w->pg_segbank[s]);
+        return;
     }
     for (int s = 2; s < 16; s++) {
         uint32_t bank;
@@ -202,6 +240,13 @@ static void remap(ws_t *w) {
         else bank = ((w->io[0xC0] & 0x0F) << 4) | s;
         w->segp[s] = w->rom ? w->rom + ((bank & mask) << 16) : w->dummy;
     }
+}
+
+/* Puertos C2/C3: solo cambia su ventana de 64 KB. Hay juegos que los tocan cientos de veces por frame (Beat Mania ~430). */
+static void remap_seg(ws_t *w, int s) {
+    uint32_t bank = (uint32_t)w->io[0xC0 + s] & (w->rom_banks - 1);
+    if (w->pg_mem) { w->pg_segbank[s] = (int32_t)bank; w->segp[s] = pg_get(w, bank); }
+    else w->segp[s] = w->rom ? w->rom + (bank << 16) : w->dummy;
 }
 
 static void raise_irq(ws_t *w, int bit) {
@@ -397,8 +442,10 @@ void ws_out(ws_t *w, uint8_t p, uint8_t v) {
     case 0xBE: ie_ctl(w, v); return;
     case 0xC8: ce_ctl(w, v); return;
     case 0xCA: w->io[p] = v; if (v == 0x15) w->rtc_idx = 0; return;
-    case 0xC0: case 0xC1: case 0xC2: case 0xC3:
+    case 0xC0: case 0xC1:
         w->io[p] = v; remap(w); return;
+    case 0xC2: case 0xC3:
+        w->io[p] = v; remap_seg(w, p - 0xC0); return;
     default:
         w->io[p] = v;
     }
@@ -1253,9 +1300,20 @@ static int tiles_midframe(ws_t *w) {
             if (t >= ntile) break;
             if (!memcmp(cur + k * size, sh + k * size, size)) continue;
             w->tneed[t] = 1; w->tpending = 1;        /* el atlas A lo recibira al empezar el proximo frame */
-            if (w->tvb[t] != 0xFF) { bad = 1; continue; }   /* ya tenia version B: segunda reescritura en este frame */
+            if (w->tvb[t] != 0xFF) {                 /* ya tenia version B: otra reescritura en este frame */
+                /* Escrituras en lineas seguidas (1-2 de separacion) son la misma copia, partida entre lineas: Beat Mania
+                 * copia un tile asi en cada frame de la cancion. Se completa la version B (las 1-3 lineas de la copia
+                 * ven ya el tile entero) en vez de pasar todo el frame a software. Separadas: a software, como antes. */
+                if (w->tile_merge && (int)w->line - (int)w->tvbline[t] <= 2) {
+                    decode_tile_to(w, t, m, w->tcacheB, w->temptyB);
+                    w->tvbline[t] = (uint8_t)w->line;
+                    continue;
+                }
+                bad = 1; continue;
+            }
             decode_tile_to(w, t, m, w->tcacheB, w->temptyB);
             w->tvb[t] = (uint8_t)sc->nbands;         /* aplica desde la banda siguiente */
+            w->tvbline[t] = (uint8_t)w->line;
             sc->dirtyB[sc->ndirtyB++] = (uint16_t)t;
             any = 1;
         }
@@ -1540,6 +1598,7 @@ const uint8_t *ws_tile_indices(const ws_t *w, int tile) { return tile >= 1024 ? 
 void ws_set_skip_render(ws_t *w, int on) { w->skip_render = on; }
 
 void ws_set_scene_band_limit(ws_t *w, int n) { w->band_limit = n < 1 ? 1 : n > WS_SCENE_MAX_BANDS ? WS_SCENE_MAX_BANDS : n; }
+void ws_set_scene_tile_merge(ws_t *w, int on) { w->tile_merge = (uint8_t)(on != 0); }
 
 void ws_set_scene_mode(ws_t *w, int on) { w->scene_on = on; w->tinit = 0; w->scene.all_dirty = 1; }
 const ws_scene_t *ws_scene(const ws_t *w) { return &w->scene; }
@@ -1560,6 +1619,7 @@ ws_t *ws_create(void) {
 void ws_destroy(ws_t *w) {
     if (!w) return;
     free(w->rom);
+    free(w->pg_mem);
     free(w);
 }
 
@@ -1580,6 +1640,7 @@ int ws_load_rom(ws_t *w, const uint8_t *rom, size_t size) {
     memcpy(m + (p - size), rom, size);
     free(w->rom);
     w->rom = m;
+    free(w->pg_mem); w->pg_mem = NULL;
     rom_setup(w, p);
     return 0;
 }
@@ -1588,13 +1649,34 @@ int ws_load_rom_owned(ws_t *w, uint8_t *buf, size_t alloc_size) {
     if (alloc_size < 0x10000 || (alloc_size & (alloc_size - 1))) return -1;
     free(w->rom);
     w->rom = buf;
+    free(w->pg_mem); w->pg_mem = NULL;
     rom_setup(w, (uint32_t)alloc_size);
     return 0;
 }
 
+int ws_load_rom_paged(ws_t *w, size_t size, int cache_banks, ws_bank_reader rd, void *ctx) {
+    if (size < 0x10000 || !rd) return -1;
+    uint32_t p = (uint32_t)ws_rom_alloc_size(size);
+    if ((p >> 16) > 256) return -1;                     /* hasta 16 MB */
+    if (cache_banks > (int)(p >> 16)) cache_banks = (int)(p >> 16);
+    if (cache_banks > 256) cache_banks = 256;
+    if (cache_banks < 16 && cache_banks < (int)(p >> 16)) return -1;   /* 14 ventanas fijas + margen (o la ROM entera) */
+    uint8_t *m = memalign(32, (size_t)cache_banks << 16);
+    if (!m) return -1;
+    free(w->rom); w->rom = NULL;
+    free(w->pg_mem);
+    w->pg_mem = m; w->pg_n = cache_banks; w->pg_rd = rd; w->pg_ctx = ctx;
+    for (int i = 0; i < 256; i++) { w->pg_slot[i] = -1; w->pg_bank[i] = -1; w->pg_stamp[i] = 0; }
+    for (int i = 0; i < 16; i++) w->pg_segbank[i] = -1;
+    w->pg_clock = 0; w->pg_miss = 0;
+    rom_setup(w, p);
+    return 0;
+}
+uint32_t ws_rom_misses(const ws_t *w) { return w->pg_miss; }
+
 static void rom_setup(ws_t *w, uint32_t p) {
     w->rom_banks = p >> 16;
-    const uint8_t *foot = w->rom + p - 16;
+    const uint8_t *foot = w->pg_mem ? pg_get(w, w->rom_banks - 1) + 0xFFF0 : w->rom + p - 16;
     w->color = (foot[7] & 1) | w->force_color;
     w->vertical = foot[12] & 1;
     w->save_type = foot[11];

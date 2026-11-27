@@ -41,6 +41,58 @@ static void apply_orientation(void) {
     gpu_set_rotation(!vertical ? GPU_ROT_NONE : g_set.rot_ccw ? GPU_ROT_CCW : GPU_ROT_CW);
 }
 
+/* ROMs de mas de 8 MB (Beat Mania, 16 MB) no caben enteras: el nucleo guarda una cache de bancos de 64 KB (~7 MB) y
+ * los que faltan se leen del disco cuando el juego los mapea. El fichero queda abierto mientras dure el juego. */
+#define PAGED_FROM (8l << 20)
+static file_t g_romf = FILEHND_INVALID;
+static uint32_t g_rom_pad;                 /* relleno 0xFF al principio de la imagen (ROM no potencia de 2) */
+static int disc_bank(void *ctx, uint32_t bank, uint8_t *dst) {
+    (void)ctx;
+    long off = (long)bank * 65536 - (long)g_rom_pad, from = off < 0 ? -off : 0, n = 65536 - from;
+    if (from) memset(dst, 0xFF, from < 65536 ? (size_t)from : 65536);
+    if (n <= 0) return 0;
+    uint64_t t0 = timer_us_gettime64();
+    if (fs_seek(g_romf, off + from, SEEK_SET) < 0 || fs_read(g_romf, dst + from, (size_t)n) != n) return -1;
+    printf("wsdc: banco %02lX del disco en %llu ms\n", (unsigned long)bank, (unsigned long long)(timer_us_gettime64() - t0) / 1000);
+    return 0;
+}
+
+static int start_core(const char *nm, const uint8_t *id, size_t id_len, long n);
+
+/* Nucleo nuevo; .wsc = consola Color aunque la cabecera diga mono (hay juegos solo-Color con ese bit a 0). */
+static ws_t *new_core(const char *nm) {
+    ws_t *w = ws_create();
+    char ext[8] = "";
+    const char *dot = strrchr(nm, '.');
+    if (dot) { snprintf(ext, sizeof ext, "%s", dot); char *semi = strchr(ext, ';'); if (semi) *semi = 0; }   /* "X.WSC;1" */
+    if (w && !strcasecmp(ext, ".wsc")) ws_set_force_color(w, 1);
+    return w;
+}
+
+static int load_rom_paged(const char *path, file_t f, long n) {
+    const char *nm = base_name(path);
+    ui_loading(nm, 300);
+    g_romf = f;
+    g_rom_pad = (uint32_t)(ws_rom_alloc_size((size_t)n) - (size_t)n);
+    g_ws = new_core(nm);
+    int r = -1, slots = 0;
+    for (slots = 112; g_ws && slots >= 16 && r; slots -= 8) r = ws_load_rom_paged(g_ws, (size_t)n, slots, disc_bank, NULL);
+    /* identificador para la VMU: CRC del ultimo MB (leer los 16 MB enteros tardaria mucho en un CD) */
+    uint8_t *id = r ? NULL : memalign(32, 1 << 20);
+    if (r || !id || fs_seek(f, n - (1 << 20), SEEK_SET) < 0 || fs_read(f, id, 1 << 20) != (1 << 20)) {
+        free(id);
+        if (g_ws) { ws_destroy(g_ws); g_ws = NULL; }
+        fs_close(f); g_romf = FILEHND_INVALID;
+        ui_message("Error", TR("Not enough memory for this ROM", "No hay memoria para la ROM"), 1, NULL);
+        return 0;
+    }
+    ui_loading(nm, 1000);
+    printf("wsdc: ROM paginada, cache de %d bancos (%d KB), %lu leidos al arrancar\n", slots + 8, (slots + 8) * 64, (unsigned long)ws_rom_misses(g_ws));
+    int ok = start_core(nm, id, 1 << 20, n);
+    free(id);
+    return ok;
+}
+
 /* Lee la ROM directamente en el bufer que se queda el nucleo (sin segunda copia) y con barra de progreso. */
 static int load_rom(const char *path) {
     const char *nm = base_name(path);
@@ -54,6 +106,8 @@ static int load_rom(const char *path) {
     size_t cap = ws_rom_alloc_size((size_t)n);
     /* el nucleo anterior suelta su ROM antes: con ROMs grandes no caben dos a la vez */
     if (g_ws) { save_detach(); ws_destroy(g_ws); g_ws = NULL; }
+    if (g_romf != FILEHND_INVALID) { fs_close(g_romf); g_romf = FILEHND_INVALID; }
+    if (n > PAGED_FROM) return load_rom_paged(path, f, n);
     uint8_t *buf = memalign(32, cap);   /* alineado: KOS solo lee varios sectores de golpe a bufer alineado a 32 */
     if (!buf) { fs_close(f); ui_message("Error", TR("Not enough memory for this ROM", "No hay memoria para la ROM"), 1, NULL); return 0; }
     memset(buf, 0xFF, cap - (size_t)n);
@@ -70,31 +124,31 @@ static int load_rom(const char *path) {
     fs_close(f);
     printf("wsdc: leidos %ld KB en %llu ms\n", done >> 10, (unsigned long long)(timer_ms_gettime64() - t0));
     if (done != n) { free(buf); ui_message("Error", TR("Read error", "Lectura incompleta"), 1, NULL); return 0; }
-    g_ws = ws_create();
-    {   /* .wsc = consola Color aunque la cabecera diga mono (hay juegos solo-Color con ese bit a 0) */
-        char ext[8] = "";
-        const char *dot = strrchr(nm, '.');
-        if (dot) { snprintf(ext, sizeof ext, "%s", dot); char *semi = strchr(ext, ';'); if (semi) *semi = 0; }   /* "X.WSC;1" */
-        if (g_ws && !strcasecmp(ext, ".wsc")) ws_set_force_color(g_ws, 1);
-    }
+    g_ws = new_core(nm);
     if (!g_ws || ws_load_rom_owned(g_ws, buf, cap)) {
         free(buf); ws_destroy(g_ws); g_ws = NULL;
         ui_message("Error", TR("Invalid ROM or out of memory", "ROM no válida o sin memoria"), 1, NULL);
         return 0;
     }
-    {   /* partida en la VMU: el juego se identifica por el CRC32 de la ROM; titulo = nombre sin etiquetas */
+    return start_core(nm, dst, (size_t)n, n);
+}
+
+/* Lo comun tras cargar: partida y estados de la VMU (el juego se identifica por el CRC32 de id), reloj, escena... */
+static int start_core(const char *nm, const uint8_t *id, size_t id_len, long n) {
+    {   /* titulo = nombre sin etiquetas */
         char title[64];
         snprintf(title, sizeof title, "%s", nm);
         char *cut = strpbrk(title, "([.");
         if (cut) *cut = 0;
         for (int i = (int)strlen(title) - 1; i >= 0 && title[i] == ' '; i--) title[i] = 0;
-        save_attach(g_ws, dst, (size_t)n, title);
+        save_attach(g_ws, id, id_len, title);
         save_load();
         state_attach(g_ws, save_file_id(), title);   /* estados guardados: ranuras de este juego */
     }
     ws_set_rtc_base(g_ws, (uint32_t)rtc_unix_secs());   /* RTC del cartucho con la hora de la consola */
     ws_set_scene_mode(g_ws, 1);
     ws_set_scene_band_limit(g_ws, 64);   /* parallax por lineas: ~47 bandas en Makaimura; con 32 caia a software */
+    ws_set_scene_tile_merge(g_ws, n > PAGED_FROM);   /* Beat Mania: sin esto la cancion va casi entera por software */
     gpu_reset();
     apply_orientation();
     audio_attach(g_ws);

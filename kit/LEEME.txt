@@ -80,8 +80,11 @@ ESTADOS GUARDADOS (SAVESTATES)
 
 LIMITACIONES
   Probado en Flycast; en consola real puede ir mas justo en las zonas con mas carga.
-  ROMs de mas de 8 MB no caben en la memoria de la Dreamcast (16 MB en total): en el set
-  completo solo Beat Mania (16 MB). El programa avisa y no la mete en el disco.
+  ROMs de mas de 8 MB no caben enteras en la memoria de la Dreamcast (16 MB en total): en
+  el set completo solo Beat Mania (16 MB). El emulador guarda 7 MB en memoria y lee el resto
+  del disco por partes cuando el juego las pide (cada parte tarda unos 35 ms; en una
+  partida se leen unas 40). Beat Mania funciona, pero es un juego muy exigente: en las
+  canciones va al 88-100 % de velocidad, con algun corte de sonido.
 
 CREDITOS Y LICENCIAS
   wsdc: Alfonso "Ryo Suzuki" (SEGASaturno), con ayuda de Claude como asistente de

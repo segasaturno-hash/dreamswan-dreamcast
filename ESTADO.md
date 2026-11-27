@@ -40,6 +40,20 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (3): ROM paginada (Beat Mania, 16 MB) y rendimiento
+- Nucleo: `ws_load_rom_paged(w, size, huecos, lector, ctx)`: cache de bancos de 64 KB, lector externo; pg_get al mapear
+  (remap / remap_seg), LRU por sello, nunca se expulsa un banco mapeado en una ventana. Sin coste para ROMs enteras.
+  `remap_seg`: C2/C3 solo recalculan su ventana (Beat Mania los cambia ~430 veces por frame; C0 se escribe 1 vez).
+- `tests/test_paged.c`: paginada == entera frame a frame (Beat Mania 15000 frames con 16 y 120 huecos, Makaimura,
+  Riviera, Crazy Climber), y estados cruzados. Con 112 huecos Beat Mania lee 55 bancos en 200 s.
+- DC (dc/main.c): ROM > 8 MB => paginada, fichero abierto, 112 huecos (7 MB, baja de 8 en 8 si no hay memoria);
+  id de la VMU = CRC del ultimo MB. Flycast: 30-44 ms por banco, ~40 lecturas por partida, menus a velocidad completa.
+- Cancion de Beat Mania: un tile se copia partido entre lineas en cada frame => respaldo a software en el 59 % de los
+  frames. `ws_set_scene_tile_merge` (solo para paginadas; el resto sigue exacto, 42 ROMs 0 px) junta reescrituras a 1-2
+  lineas: 2658 -> 388 frames de respaldo. Aun asi la cancion va al 88-100 %: CPU emulada ~10,8 ms/frame en Flycast
+  (15100 instr/frame sin esperas, 1350 OUT/frame; Makaimura 4100). Para ir sobrado hace falta un nucleo mas rapido.
+- WSDC_SCRIPT_BM (dc/bench.c, con WSDC_REPLAY): secuencia hasta una cancion. Kit: ya no descarta ROMs > 8 MB, avisa.
+
 ## 2026-11-27 (2): ingles por defecto, permiso para la VMU, 240p centrado, modo seguro para tele de tubo
 - Idioma: `TR("en", "es")` (dc/ui.h) en todos los textos; g_set.lang 0 = ingles por defecto. Opciones > Language.
 - Menu de pausa nuevo: Continuar, Guardar/Cargar estado, Copiar partida a la VMU, Opciones (submenu: video, pantalla,
