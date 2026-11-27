@@ -57,7 +57,10 @@ sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado
 ## 2026-11-27: prueba en Flycast de verticales; Beat Mania no cabe
 - Beat Mania (16 MB, 256 bancos de 64 KB todos distintos: datos reales, PCM) no cabe en los 16 MB de la Dreamcast:
   "No hay memoria para la ROM". Es la unica ROM > 8 MB del set. El kit la avisa y la descarta (commit 5592574).
-  Ademas usa Hyper Voice, sin emular. Si algun dia: paginar bancos desde el disco.
+  Medido (2026-11-27): NO esta inflada (zlib de la ROM entera = 70 %, solo 0,5 MB de bloques de 4 KB repetidos: datos
+  ya comprimidos). NO usa Hyper Voice ni DMA de sonido (0 escrituras a 0x52 y 0x64-0x6B): su sonido ya se emula.
+  Jugando 200 s (menus + una cancion): 50 bancos de 64 KB distintos (3,2 MB), ~6 por frame en la cancion, fallos de
+  cache LRU solo en el primer uso de cada banco (peor segundo: 3-4). => paginar bancos desde el disco es viable.
 - Disco de prueba con 4 verticales (Crazy Climber, Digimon WSC, Anaza Hebun, D's Garage) en
   E:\Claude CODE carpeta\wsdc\prueba-vertical\Verticales.
 
