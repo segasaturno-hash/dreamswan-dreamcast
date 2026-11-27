@@ -40,6 +40,11 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (9): lote 10 (15 juegos)
+- Mr. Driller, Namco Super Wars, Naruto, Nazo Ou Pocket, Evangelion Shito Ikusei, Nice On, Nobunaga no Yabo, Oekaki Logic,
+  Pocket Fighter, Doraemon, Pro Mahjong Kiwame, Puyo Puyo Tsu, Puzzle Bobble, Rainbow Islands, Raku Jongg: todos bien,
+  PVR = software. Sin arreglos. 125 ROMs probadas. Siguiente: lote 11 desde Rekishi Simulation Sangokushi II.
+
 ## 2026-11-27 (8): lote 9 (15 juegos) y cola de precarga
 - Magical Drop, Mahjong Touryuumon, Makai Toushi Sa-Ga, Medarot, Conan (3), Memories of Festa, Meta Communication,
   Mikeneko Holmes, Mingle Magnet, Gundam Vol.2 Jaburo, MSVS, Moero Pro Yakyu Rookies, Morita Shougi: PVR = software.
