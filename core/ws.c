@@ -108,7 +108,9 @@ struct ws {
     uint8_t temptyB[1024];
     uint8_t tvb[1024];            /* banda desde la que aplica la version B de cada tile (0xFF = solo A) */
     uint8_t tvbline[1024];        /* linea de la ultima escritura de esa version B */
-    uint8_t tile_merge;           /* ws_set_scene_tile_merge: juntar reescrituras de un tile en lineas seguidas */    uint8_t tpending;             /* hay tiles cambiados a mitad de frame pendientes de pasar al atlas A */
+    uint8_t tile_merge;
+    uint8_t pf_delay, pf_seg;     /* cola de precarga: segmento de codigo que aun ve su banco viejo (ver out_cpu) */
+    uint8_t *pf_new;           /* ws_set_scene_tile_merge: juntar reescrituras de un tile en lineas seguidas */    uint8_t tpending;             /* hay tiles cambiados a mitad de frame pendientes de pasar al atlas A */
     uint8_t tmode, tinit;
     uint8_t sig[20];
     int scene_on;
@@ -783,6 +785,20 @@ AI void do_string(ws_t *w, cpu_t *c, int op, int rep) {
     }
 }
 
+/* OUT desde la CPU. La V30MZ lleva varios bytes de codigo precargados: si un OUT a C0/C2/C3 cambia el banco del
+ * segmento que se esta ejecutando, la instruccion siguiente aun sale del banco viejo. Meitantei Conan - Nishi no
+ * Meitantei arranca con OUT C0 y, justo detras, JMP 2000:0000, que solo existe en el banco de partida. */
+AI void out_cpu(ws_t *w, cpu_t *c, uint8_t p, uint8_t v) {
+    if (__builtin_expect((p & 0xFC) == 0xC0, 0)) {
+        uint32_t s = ((((uint32_t)c->sr[CS] << 4) + c->ip) >> 16) & 15;
+        uint8_t *old = w->segp[s];
+        ws_out(w, p, v);
+        if (s >= 2 && w->segp[s] != old) { w->pf_seg = (uint8_t)s; w->pf_new = w->segp[s]; w->segp[s] = old; w->pf_delay = 2; }
+        return;
+    }
+    ws_out(w, p, v);
+}
+
 #ifdef WS_OPHIST
 uint64_t ws_ophist[256];
 #endif
@@ -980,16 +996,16 @@ AI void cpu_step(ws_t *w, cpu_t *c) {
         if (take) { c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); } break; }
     case 0xE4: set8(c, 0, in8(w, fetch8(w, c))); break;
     case 0xE5: { uint8_t p = fetch8(w, c); c->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
-    case 0xE6: ws_out(w, fetch8(w, c), c->r[AX] & 0xFF); c->chk = 1; break;
-    case 0xE7: { uint8_t p = fetch8(w, c); ws_out(w, p, c->r[AX] & 0xFF); ws_out(w, p + 1, c->r[AX] >> 8); c->chk = 1; break; }
+    case 0xE6: out_cpu(w, c, fetch8(w, c), c->r[AX] & 0xFF); c->chk = 1; break;
+    case 0xE7: { uint8_t p = fetch8(w, c); out_cpu(w, c, p, c->r[AX] & 0xFF); out_cpu(w, c, p + 1, c->r[AX] >> 8); c->chk = 1; break; }
     case 0xE8: { int16_t d = fetch16(w, c); push(w, c, c->ip); c->ip += d; c->cyc -= 3; break; }
     case 0xE9: { int16_t d = fetch16(w, c); c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); break; }
     case 0xEA: { uint16_t o = fetch16(w, c), s = fetch16(w, c); c->ip = o; c->sr[CS] = s; c->cyc -= 4; break; }
     case 0xEB: { int8_t d = fetch8(w, c); c->ip += d; c->cyc -= 3; if (d < 0) idle_check(w, c); break; }
     case 0xEC: set8(c, 0, in8(w, c->r[DX] & 0xFF)); break;
     case 0xED: { uint8_t p = c->r[DX]; c->r[AX] = in8(w, p) | (in8(w, p + 1) << 8); break; }
-    case 0xEE: ws_out(w, c->r[DX] & 0xFF, c->r[AX] & 0xFF); c->chk = 1; break;
-    case 0xEF: { uint8_t p = c->r[DX]; ws_out(w, p, c->r[AX] & 0xFF); ws_out(w, p + 1, c->r[AX] >> 8); c->chk = 1; break; }
+    case 0xEE: out_cpu(w, c, c->r[DX] & 0xFF, c->r[AX] & 0xFF); c->chk = 1; break;
+    case 0xEF: { uint8_t p = c->r[DX]; out_cpu(w, c, p, c->r[AX] & 0xFF); out_cpu(w, c, p + 1, c->r[AX] >> 8); c->chk = 1; break; }
     case 0xF4: c->halted = 1; c->chk = 1; break;
     case 0xF5: c->cf ^= 1; break;
     case 0xF6: case 0xF7: {
@@ -1866,6 +1882,10 @@ static void __attribute__((noinline)) cpu_line(ws_t *w) {
         if (__builtin_expect(c->chk, 0)) {
             c->chk = 0;
             c->cyc -= w->cyc_debt; w->cyc_debt = 0;               /* GDMA lanzado por un OUT */
+            if (__builtin_expect(w->pf_delay, 0)) {                /* cola de precarga (out_cpu): una instruccion mas */
+                if (--w->pf_delay) c->chk = 1;
+                else w->segp[w->pf_seg] = w->pf_new;
+            }
             if (c->cyc <= 0) break;
             uint8_t pend = w->irq_status & w->io[0xB2];
             if (pend) c->halted = 0;            /* HLT despierta con cualquier IRQ habilitada aunque IF=0 (CLI+HLT:

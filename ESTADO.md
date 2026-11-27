@@ -40,6 +40,16 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (8): lote 9 (15 juegos) y cola de precarga
+- Magical Drop, Mahjong Touryuumon, Makai Toushi Sa-Ga, Medarot, Conan (3), Memories of Festa, Meta Communication,
+  Mikeneko Holmes, Mingle Magnet, Gundam Vol.2 Jaburo, MSVS, Moero Pro Yakyu Rookies, Morita Shougi: PVR = software.
+- Arreglo: `out_cpu` (OUT E6/E7/EE/EF): si un OUT a C0-C3 cambia el banco del segmento de CS:IP, ese segmento ve el banco
+  viejo una instruccion mas (pf_delay en el bloque chk de cpu_line). Conan - Nishi no Meitantei arranca con OUT C0 y
+  JMP 2000:0000 que solo esta en el banco 31 (en la consola, ya precargado). 110 ROMs: solo cambia esa.
+- Pendientes: Mahjong Touryuumon no escribe frecuencias (80-87) ni volumenes; lee B3 (serie) y 90. Oir (como
+  Silversword). Mingle Magnet: scroll por linea, respaldo en todos los frames (medir en Flycast con Clock Tower etc.).
+- Siguiente: lote 10 desde Mr. Driller. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote09.
+
 ## 2026-11-27 (7): lote 8 (15 juegos)
 - Keiba Yosou, Gundam Giren no Yabou / Seed / Vol.1 / Vol.3, Kinnikuman (2), Kiss Yori, Kosodate Quiz, Kurupara!, Kyoso Uma
   Ikusei, Langrisser Millenium, Last Alive, LastStand, Lode Runner: todos avanzan; PVR = software. Sin arreglos.
