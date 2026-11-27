@@ -1714,6 +1714,20 @@ static void rom_setup(ws_t *w, uint32_t p) {
     }
     memset(w->ceep, 0xFF, sizeof w->ceep);
     memset(w->ieep, 0xFF, sizeof w->ieep);
+    {   /* Perfil del dueno en la EEPROM interna (0x60-0x7F), como Mednafen: la BIOS obliga a rellenarlo la primera vez y
+         * hay juegos que lo leen. Super Robot Taisen Compact (1, 2 y 3 partes) lee el grupo sanguineo (0x75): con 0xFF
+         * su codigo deja un valor en la pila y acaba colgado. Nombre "WSDC", 1/1/2000, hombre, grupo A. */
+        uint8_t *e = w->ieep;
+        memset(e + 0x60, 0, 0x20);
+        e[0x60] = 0x0B + ('W' - 'A'); e[0x61] = 0x0B + ('S' - 'A'); e[0x62] = 0x0B + ('D' - 'A'); e[0x63] = 0x0B + ('C' - 'A');
+        e[0x70] = 0x20; e[0x71] = 0x00;                  /* ano de nacimiento en BCD */
+        e[0x72] = 0x01; e[0x73] = 0x01;                  /* mes y dia en BCD */
+        e[0x74] = 1;                                     /* sexo: 1 hombre, 2 mujer */
+        e[0x75] = 1;                                     /* grupo sanguineo: 1 A, 2 B, 3 O, 4 AB */
+        /* Color (2 KB): por encima de 0x80, a cero como en Mednafen. Super Robot Taisen Compact Color pide la palabra
+         * 0x1BA (comando de 6 bits leido con direccion de 10): con 0xFF se colgaba igual que la mono sin perfil. */
+        if (w->ieep_bytes > 0x80) memset(e + 0x80, 0, (size_t)w->ieep_bytes - 0x80);
+    }
     memset(w->sram, 0, sizeof w->sram);
     /* por si el mismo ws_t ya tenia otra ROM: cache de tiles/paleta y audio desde cero */
     w->tinit = 0; w->scene.all_dirty = 1; w->pvalid = 0; w->a_r = w->a_w;
@@ -1732,6 +1746,10 @@ void ws_reset(ws_t *w) {
     w->io[0xC0] = w->io[0xC1] = w->io[0xC2] = w->io[0xC3] = 0xFF;
     w->io[0xA0] = w->color ? 0x87 : 0x85;
     w->io[0x14] = 1;     /* la BIOS deja el LCD encendido */
+    /* ...y el temporizador de VBlank activo y en repeticion (contador a 0: no dispara hasta que el juego ponga A6/A7).
+     * Taikyoku Igo pone A6=1, habilita su IRQ y espera un contador que solo sube con ella; nunca toca los bits 2-3 de A2
+     * (sus dos escrituras son lee-modifica-escribe de los bits 0-1). */
+    w->io[0xA2] = 0x0C;
     w->io[0x1C] = 0x10; /* shades por defecto: 0..7 a blanco->negro */
     w->io[0x1D] = 0x32; w->io[0x1E] = 0x54; w->io[0x1F] = 0x76;
     memset(w->dummy, 0xFF, sizeof w->dummy);
@@ -1740,7 +1758,12 @@ void ws_reset(ws_t *w) {
     remap(w);
 }
 
-void ws_set_input(ws_t *w, uint16_t b) { w->keys = b; }
+/* Un boton que pasa de suelto a pulsado lanza la IRQ 1 (tecla), como Mednafen. */
+static void raise_irq(ws_t *w, int bit);
+void ws_set_input(ws_t *w, uint16_t b) {
+    if (b & ~w->keys) { raise_irq(w, 1); w->c.chk = 1; }
+    w->keys = b;
+}
 
 static void hb_tick(ws_t *w) {
     uint8_t c = w->io[0xA2];

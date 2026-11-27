@@ -40,6 +40,18 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27 (12): lote 13 (15 juegos) y cuatro arreglos
+- Space Invaders, Star Hearts, Super Robot Taisen Compact (Color, mono, 2 partes 1-3, 3), Taikyoku Igo, Tanjou Debut, Tare
+  Pan no Gunpei, Tekken Card Challenge, Terrors 1/2, Tetris: todos bien tras los arreglos; PVR = software.
+- Perfil del dueno en la EEPROM interna (0x60-0x7F, como Mednafen): nombre WSDC, 2000-01-01, hombre, grupo A. SRT Compact
+  lee la palabra 0x3A (sexo/grupo); con 0xFF el codigo (9F5B: CMP AX,5; JNC sin POP DX) descuadraba la pila -> RETF a
+  la RAM. Tekken Card Challenge lo ensena bien. Tambien lo leen Kiss Yori, MSVS, Senkaiden 1/2, Flash, Kurupara.
+- EEPROM interna Color: > 0x80 a cero (Mednafen). SRT Compact Color manda 0x1BA (formato de 6 bits) -> palabra 0x1BA.
+- io[0xA2] = 0x0C al arrancar (temporizador VBlank activo con repeticion, contador 0): Taikyoku Igo solo toca los bits 0-1.
+- IRQ 1 (tecla) al pulsar un boton nuevo. Tetris en vertical confirma con X3 (no era fallo).
+- test_eeprom: la proteccion compara con el valor inicial, no con 0xFF. 170 ROMs repasadas (BADOP, congelados, PVR).
+- Siguiente: lote 14 desde Tetsujin 28 Gou. Resultados en E:\Claude CODE carpeta\wsdc\compatibilidad\lote13.
+
 ## 2026-11-27 (11): lote 12 (15 juegos)
 - G Gen Gather Beat 2, Mono-Eye Gundams, Gashapon Senki, Senkaiden 1/2, Sennou Millenium, Shaman King, Shanghai Pocket,
   Shin Nihon Pro Wrestling, Shogi Touryuumon, Side Pocket, Slither Link, Soccer Yarou!, Soroban Gu, Sotsugyou: todos

@@ -93,8 +93,9 @@ int main(void) {
     ws_out(w, 0xBA, 0x78); ws_out(w, 0xBB, 0x56);
     ws_out(w, 0xBC, 0x11); ws_out(w, 0xBE, 0x20);                            /* palabra 0x11 = byte 0x22 < 0x60: permitido */
     CHECK(ie[0x22] == 0x78 && ie[0x23] == 0x56, "interna: primeros 96 bytes escribibles con proteccion");
+    uint8_t b80 = ie[0x80], b81 = ie[0x81];                                  /* valor inicial (0 en Color, como Mednafen) */
     ws_out(w, 0xBC, 0x40); ws_out(w, 0xBE, 0x20);                            /* palabra 0x40 = byte 0x80: bloqueado */
-    CHECK(ie[0x80] == 0xFF && ie[0x81] == 0xFF, "interna: >= 0x60 bloqueado con proteccion");
+    CHECK(ie[0x80] == b80 && ie[0x81] == b81, "interna: >= 0x60 bloqueado con proteccion");
     ws_out(w, 0xBC, 0x10); ws_out(w, 0xBE, 0x10);
     CHECK(in_port(w, 0xBA) == 0x1234, "interna READ (%04x)", in_port(w, 0xBA));
     ws_destroy(w);
