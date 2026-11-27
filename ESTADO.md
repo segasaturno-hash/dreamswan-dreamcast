@@ -40,6 +40,13 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-11-27: prueba en Flycast de verticales; Beat Mania no cabe
+- Beat Mania (16 MB, 256 bancos de 64 KB todos distintos: datos reales, PCM) no cabe en los 16 MB de la Dreamcast:
+  "No hay memoria para la ROM". Es la unica ROM > 8 MB del set. El kit la avisa y la descarta (commit 5592574).
+  Ademas usa Hyper Voice, sin emular. Si algun dia: paginar bancos desde el disco.
+- Disco de prueba con 4 verticales (Crazy Climber, Digimon WSC, Anaza Hebun, D's Garage) en
+  E:\Claude CODE carpeta\wsdc\prueba-vertical\Verticales.
+
 ## 2026-11-26 (6): lote 4, giro vertical y prioridad de sprites
 - Giro: con la proyeccion de proj.h, GPU_ROT_CW deja los verticales CABEZA ABAJO (comprobado aplicando la formula a
   capturas de Beat Mania y Digimon WSC). Por defecto ahora rot_ccw = 1. Los mapeos de cruceta estaban cruzados:
