@@ -369,7 +369,7 @@ static const char *view_name(int v) {
     case VIEW_X1: return "Original x1";
     case VIEW_X2: return "Original x2";
     case VIEW_FULL: return TR("Full screen", "Completa");
-    default: return TR("TV safe (CRT)", "Segura TV (CRT)");
+    default: return TR("TV safe (CRT)", "TV segura (CRT)");
     }
 }
 
@@ -448,8 +448,8 @@ static void ui_options(const ws_t *ws, int vertical) {
         }
         const char *help = note;
         if (!help) switch (sel) {
-            case O_VIEW: help = g_set.view == VIEW_SAFE ? TR("Margins for CRT TVs (overscan)", "Márgenes para teles de tubo (overscan)")
-                              : g_set.view == VIEW_FIT || g_set.view == VIEW_FULL ? TR("Fills the screen: VGA, flat TVs", "Llena la pantalla: VGA, teles planas")
+            case O_VIEW: help = g_set.view == VIEW_SAFE ? TR("Margins for CRT TVs (overscan)", "Márgenes para TV de tubo (overscan)")
+                              : g_set.view == VIEW_FIT || g_set.view == VIEW_FULL ? TR("Fills the screen: VGA, flat TVs", "Llena la pantalla: VGA, TV planas")
                               : TR("Exact pixels", "Píxeles exactos"); break;
             case O_VMU: help = g_set.vmu_save == VMU_ASK ? TR("Asks before the first copy of each game", "Pregunta antes de la primera copia de cada juego")
                              : g_set.vmu_save == VMU_ALWAYS ? TR("Copies every game save automatically", "Copia todas las partidas sin preguntar")

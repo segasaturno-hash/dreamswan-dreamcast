@@ -119,8 +119,8 @@ const char *state_load(int slot, int *ok) {
     }
     const char *err = NULL;
     uint8_t *raw = NULL;
-    if (len < HDR || get32(pay) != MAGIC) err = TR("Not a wsdc state", "No es un estado de wsdc");
-    else if (get32(pay + 4) != VERSION) err = TR("State from another wsdc version", "Estado de otra versión de wsdc");
+    if (len < HDR || get32(pay) != MAGIC) err = TR("Not a DreamSwan state", "No es un estado de DreamSwan");
+    else if (get32(pay + 4) != VERSION) err = TR("State from another DreamSwan version", "Estado de otra versión de DreamSwan");
     else {
         uLongf rl = get32(pay + 8);
         raw = malloc(rl);

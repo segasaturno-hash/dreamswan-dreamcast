@@ -1,113 +1,113 @@
-DreamSwan - emulador de WonderSwan / WonderSwan Color para Dreamcast
+﻿DreamSwan - emulador de WonderSwan / WonderSwan Color para Dreamcast
 ====================================================================
 (English: README-EN.txt)
 
-COMO SE USA
-  Arrastra tus juegos encima de CREAR-DISCO.bat. Vale arrastrar:
+CÓMO SE USA
+  Arrastra tus juegos sobre CREAR-DISCO.bat. Puedes arrastrar:
     - ficheros .ws / .wsc (uno o varios),
     - una carpeta,
     - un archivo comprimido (.zip, .7z, .rar ...), tal cual.
-  Al terminar aparece, junto a lo que arrastraste, la carpeta "DreamSwan - Dreamcast" (o
+  Al terminar aparece, junto a lo que has arrastrado, la carpeta "DreamSwan - Dreamcast" (o
   "<nombre> - Dreamcast" si es un solo juego) con:
-    - el .cdi : graba esta imagen en un CD-R (ImgBurn, Alcohol 120%, DiscJuggler) y
-                juega en tu Dreamcast real. Tambien vale para emuladores.
+    - el .cdi : grábalo en un CD-R (ImgBurn, Alcohol 120%, DiscJuggler) y juega en tu
+                Dreamcast real. También vale para emuladores.
     - GDI\    : copia esta carpeta a tu GDEMU, o abre disc.gdi en Flycast.
-  Con un solo juego el disco lo arranca directamente. Con varios sale el explorador.
+  Con un solo juego, el disco lo arranca directamente. Con varios, sale el explorador.
 
   Todo lo que arrastres entra en el disco, tal cual. Si no cabe en un CD-R (unos 670 MB),
-  crea varios discos solo ("disco 1 de 2"...). El fichero games.txt de la carpeta
+  crea varios discos él solo ("disco 1 de 2"...). El fichero games.txt de la carpeta
   resultante lista lo que ha entrado.
 
-  Los archivos comprimidos se abren con el tar.exe que trae Windows 10/11 (zip, 7z, rar...). Si
-  alguno no se pudiera abrir, extraelo a una carpeta y arrastra la carpeta (o instala
-  7-Zip / WinRAR: si estan, los usa de segunda opcion).
+  Los archivos comprimidos se abren con el tar.exe que trae Windows 10/11 (zip, 7z, rar...).
+  Si alguno no se pudiera abrir, extráelo a una carpeta y arrastra la carpeta (o instala
+  7-Zip o WinRAR: si los tienes, los usa como segunda opción).
   Consejo: arrastra una carpeta o un archivo comprimido en vez de cientos de ficheros sueltos
   (Windows limita la longitud de la orden).
 
-  DreamSwan no incluye ningun juego: aporta tus propios backups legales si quieres jugar.
+  DreamSwan no incluye ningún juego: aporta tus propios backups legales si quieres jugar.
 
 NOMBRES
   En el disco los juegos se guardan con su nombre REAL (Rock Ridge, que lee la Dreamcast):
-  largos (hasta unos 180 caracteres), con mayusculas y minusculas, espacios, parentesis,
-  corchetes, acentos, ene, "&"... tal como los tengas en el PC. Lo que no sale en pantalla
-  son los caracteres fuera de Latin-1 (japones, chino...): se ven como "?", pero el juego
-  abre igual. En el explorador los nombres de mas de 44 caracteres se desplazan solos.
+  largos (hasta unos 180 caracteres), con mayúsculas y minúsculas, espacios, paréntesis,
+  corchetes, acentos, eñes, "&"... tal como los tengas en el PC. Los caracteres fuera de
+  Latin-1 (japonés, chino...) no se pueden dibujar en pantalla y salen como "?", pero el
+  juego se abre igual. En el explorador, los nombres de más de 44 caracteres se desplazan solos.
 
 MANDOS
-  Juegos horizontales: cruceta = cruceta X; stick o L+cruceta = cruceta Y;
-  A o Y = boton A; B o X = boton B; START = START.
-  Juegos verticales: la imagen sale girada y derecha (se detecta solo); "Giro" en el
-  menu le da la vuelta si hiciera falta. Cruceta = cruceta Y; stick y botones
-  frontales = cruceta X; L = boton B; R = boton A.
-  MENU: manten START un momento (o L+R+START): guardar/cargar estado, copiar la
-  partida a la VMU, Opciones, reiniciar, cargar otro juego, creditos, salir.
-  OPCIONES: modo de video 240p / 480, pantalla, contador de FPS, intercambiar A/B,
-  giro, partidas en la VMU, idioma, y "Guardar ajustes en la VMU" (1 bloque; sin eso
-  las opciones vuelven a las de fabrica al apagar).
-  En el explorador: A abre, B sube, izquierda/derecha cambian de pagina, Y = creditos.
+  Juegos horizontales: cruceta = cruceta X; stick, o L + cruceta = cruceta Y;
+  A o Y = botón A; B o X = botón B; START = START.
+  Juegos verticales: la imagen se gira sola y sale derecha (se detecta automáticamente);
+  "Giro", en el menú, le da la vuelta si hiciera falta. Cruceta = cruceta Y; stick y
+  botones frontales = cruceta X; L = botón B; R = botón A.
+  MENÚ: mantén START un momento (o L+R+START): guardar/cargar estado, copiar la partida a
+  la VMU, opciones, reiniciar, cargar otro juego, créditos y salir.
+  OPCIONES: modo de vídeo 240p / 480, pantalla, contador de FPS, intercambiar A/B, giro,
+  partidas en la VMU, idioma y "Guardar ajustes en la VMU" (1 bloque; si no lo haces, las
+  opciones vuelven a las de fábrica al apagar).
+  En el explorador: A abre, B sube, izquierda/derecha cambian de página, Y = créditos.
 
 IDIOMA
-  El emulador arranca en ingles. Opciones > Language > Español, y despues
-  "Save settings to VMU" / "Guardar ajustes en la VMU" para que lo recuerde.
+  El emulador arranca en inglés. Opciones > Language > Español y, después, "Save settings
+  to VMU" / "Guardar ajustes en la VMU" para que lo recuerde.
 
-VIDEO
+VÍDEO
   Arranca en 240p (320x240), ideal para televisores de tubo por RGB, componente o
-  compuesto. Con cable VGA usa el modo 480 desde el menu.
+  compuesto. Con cable VGA, usa el modo 480 desde el menú.
   Pantalla:
-    Original x1 / x2   pixeles exactos (x2 solo en 480).
-    Ajustada / Completa  llena la pantalla (VGA, teles planas); Completa estira.
-    Segura TV (CRT)    lo mas grande posible dentro del 90 % central: las teles de tubo
-                       recortan los bordes (overscan) y asi no se pierde nada. Con
-                       juegos verticales en 240p tiene que encoger un poco la imagen
-                       (224 -> 216 lineas); en 480 se ve mejor.
+    Original x1 / x2     píxeles exactos (x2 solo en 480).
+    Ajustada / Completa  llenan la pantalla (VGA, televisores planos); Completa la estira.
+    TV segura (CRT)      lo más grande posible dentro del 90 % central: los televisores de
+                         tubo recortan los bordes (overscan) y así no se pierde nada. Con
+                         juegos verticales en 240p tiene que encoger un poco la imagen
+                         (de 224 a 216 líneas); en 480 se ve mejor.
 
 PARTIDAS
-  Los juegos que guardan partida (SRAM o EEPROM del cartucho) pueden copiarla en la
-  primera VMU que encuentre: un fichero por juego ("WS" + codigo), con icono y nombre.
-  La primera vez que un juego guarda, el emulador PREGUNTA si quieres copiarla en la VMU
-  y cuantos bloques ocupa. Si dices que si, a partir de ahi se copia sola unos segundos
-  despues de cada guardado (en segundo plano), y al abrir el menu, cambiar de juego o salir.
-  Si dices que no, no vuelve a preguntar hasta la proxima vez que arranques el juego; en
-  el menu esta "Copiar partida a la VMU" para hacerlo cuando quieras.
-  Opciones > Partidas en la VMU: Preguntar (de fabrica), Siempre (sin preguntar) o
-  Nunca (la partida se pierde al apagar).
-  Si el juego ya tiene partida en la VMU, se carga al arrancar y se actualiza sola.
-  Consejo: despues de guardar dentro del juego, espera al aviso "Partida guardada en la
-  VMU" (o abre el menu) antes de apagar la consola.
+  Los juegos que guardan partida (SRAM o EEPROM del cartucho) pueden copiarla en la primera
+  VMU que encuentren: un fichero por juego ("WS" + código), con icono y nombre.
+  La primera vez que un juego guarda, el emulador PREGUNTA si quieres copiarla en la VMU y
+  cuántos bloques ocupa. Si dices que sí, a partir de ahí se copia sola unos segundos
+  después de cada guardado (en segundo plano), y también al abrir el menú, cambiar de juego
+  o salir. Si dices que no, no vuelve a preguntar hasta la próxima vez que arranques el
+  juego; en el menú tienes "Copiar partida a la VMU" para hacerlo cuando quieras.
+  Opciones > Partidas en la VMU: Preguntar (de fábrica), Siempre (sin preguntar) o Nunca
+  (la partida se pierde al apagar).
+  Si el juego ya tiene una partida en la VMU, se carga al arrancar y se actualiza sola.
+  Consejo: después de guardar dentro del juego, espera al aviso "Partida guardada en la
+  VMU" (o abre el menú) antes de apagar la consola.
 
 ESTADOS GUARDADOS (SAVESTATES)
-  En el menu: "Guardar estado" y "Cargar estado". Hay 3 ranuras por juego; elige la
-  ranura con izquierda/derecha y pulsa A. Si la ranura ya tiene algo, pide pulsar A
-  otra vez para confirmar.
-  El estado se guarda al instante en memoria (cargarlo es inmediato) y se copia en la
-  VMU en segundo plano ("Estado guardado en la VMU" cuando acaba, unos 2 s). Al
-  apagar, quedan los de la VMU y se pueden cargar otro dia.
-  Ocupan entre unos 15 y unos 35 bloques (la VMU tiene 200). Si no cabe, el estado se
-  queda solo en memoria y te avisa.
-  Ojo: el estado incluye la partida del cartucho. Si cargas un estado antiguo, la
-  partida guardada dentro del juego vuelve tambien a como estaba entonces.
-  Un estado de otro juego o de una version distinta de DreamSwan no se carga (te avisa).
+  En el menú: "Guardar estado" y "Cargar estado". Hay 3 ranuras por juego; elige la ranura
+  con izquierda/derecha y pulsa A. Si la ranura ya está ocupada, pide pulsar A otra vez
+  para confirmar.
+  El estado se guarda al instante en la memoria (cargarlo también es inmediato) y se copia
+  a la VMU en segundo plano (aparece "Estado guardado en la VMU" cuando acaba, unos 2 s).
+  Al apagar, quedan los de la VMU y se pueden cargar otro día.
+  Ocupan entre unos 15 y unos 35 bloques (la VMU tiene 200). Si no caben, el estado se queda
+  solo en la memoria y te avisa.
+  Ojo: el estado incluye la partida del cartucho. Si cargas un estado antiguo, la partida
+  guardada dentro del juego también vuelve a como estaba entonces.
+  Un estado de otro juego o de otra versión de DreamSwan no se puede cargar (te avisa).
 
 LIMITACIONES
-  Probado sobre todo en Flycast; en consola real puede ir mas justo en las zonas con mas
-  carga. Los juegos de mas de 8 MB (los mas grandes de WonderSwan, 16 MB) no caben enteros
-  en la memoria de la Dreamcast (16 MB en total): el emulador guarda 7 MB en memoria y lee
-  el resto del disco por partes cuando el juego las pide (ROM paginada). Funcionan, pero son muy
-  exigentes y pueden ir algo lentos.
+  Probado sobre todo en Flycast; en consola real puede ir más justo en las escenas con más
+  carga. Los juegos de más de 8 MB (los más grandes de WonderSwan, de 16 MB) no caben
+  enteros en la memoria de la Dreamcast (16 MB en total): el emulador guarda 7 MB en memoria
+  y lee el resto del disco por partes cuando el juego las pide (ROM paginada). Funcionan,
+  pero son muy exigentes y pueden ir algo lentos.
 
 AVISO LEGAL
-  DreamSwan es libre, GRATUITO y NO SE PUEDE VENDER: es un proyecto aficionado hecho por
-  diversion. Si alguien te ha cobrado por el, te han enganado. Puedes usarlo, modificarlo y
-  compartirlo gratis (licencia: licencias\DreamSwan-LICENSE.txt). No incluye ni ofrece ningun
-  juego: aporta tus propios backups legales si quieres jugar. Sin relacion con Bandai, Sega ni otros
-  titulares de marcas. Se ofrece "tal cual", sin garantia.
+  DreamSwan es libre, GRATUITO y NO SE PUEDE VENDER: es un proyecto de aficionados hecho por
+  diversión. Si alguien te ha cobrado por él, te han engañado. Puedes usarlo, modificarlo y
+  compartirlo gratis (licencia: licencias\DreamSwan-LICENSE.txt). No incluye ni ofrece ningún
+  juego: aporta tus propios backups legales si quieres jugar. Sin vinculación con Bandai,
+  Sega ni otros titulares de marcas. Se ofrece "tal cual", sin garantía.
 
-CREDITOS Y LICENCIAS
-  DreamSwan: Alfonso M. Gonzalez "Ryo Suzuki" (www.segasaturno.com), desarrollado con la ayuda
-  de Claude (la IA de Anthropic) como asistente de programacion. Nucleo de emulacion propio, escrito desde cero con la documentacion
-  publica de WSdev. Hecho con KallistiOS. Codigo fuente y licencia (carpeta licencias\):
-  https://github.com/segasaturno-hash/dreamswan
+CRÉDITOS Y LICENCIAS
+  DreamSwan: Alfonso M. González "Ryo Suzuki" (www.segasaturno.com), desarrollado con la
+  ayuda de Claude (la IA de Anthropic) como asistente de programación. Núcleo de emulación
+  propio, escrito desde cero con la documentación pública de WSdev. Hecho con KallistiOS.
+  Código fuente y licencia (carpeta licencias\): https://github.com/segasaturno-hash/dreamswan
   herramientas\cdi4dc.exe: img4dc de SiZiOUS / Kazade, licencia GNU GPL v3
-  (licencias\img4dc-LICENSE.txt). Codigo fuente: https://github.com/Kazade/img4dc
-  (compilado para Windows sin cambios; solo se anade realpath(), ver cdi4dc_win_compat.c).
-  Mas avisos de terceros: licencias\AVISOS.txt
+  (licencias\img4dc-LICENSE.txt). Código fuente: https://github.com/Kazade/img4dc
+  (compilado para Windows sin cambios; solo se añade realpath(), ver cdi4dc_win_compat.c).
+  Más avisos de terceros: licencias\AVISOS.txt
