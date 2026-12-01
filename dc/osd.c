@@ -40,6 +40,15 @@ void osd_init(void) {
             uint16_t *dst = buf + (s / COLS) * OSD_CH * TW + (s % COLS) * OSD_CW;
             bfont_draw_ex(dst, TW, 0xFFFF, 0x0000, 16, true, (uint32_t)c, false, false);
         }
+        {   /* la '&' de la fuente de la BIOS parece un '¢': se dibuja una propia (12 x 13 pixeles) */
+            static const char *const amp[13] = {
+                "...XXXXX....", "..XXX.XXX...", "..XX...XX...", "..XX...XX...", "..XXX.XXX...", "...XXXXX....", "..XXXXX..XX.",
+                ".XXX.XXX.XX.", ".XX...XXXXX.", ".XX....XXX..", ".XXX..XXXXX.", "..XXXXXXX.XX", "...XXXXX...X" };
+            int s = slot('&');
+            uint16_t *dst = buf + (s / COLS) * OSD_CH * TW + (s % COLS) * OSD_CW;
+            for (int y = 0; y < OSD_CH; y++) for (int x = 0; x < OSD_CW; x++) dst[y * TW + x] = 0;
+            for (int y = 0; y < 13; y++) for (int x = 0; x < 12; x++) if (amp[y][x] == 'X') dst[(y + 5) * TW + x] = 0xFFFF;
+        }
         for (int y = 0; y < TH / 2; y++)                 /* reduccion 2x2: alfa medio, color blanco */
             for (int x = 0; x < TW / 2; x++) {
                 const uint16_t *p = buf + y * 2 * TW + x * 2;

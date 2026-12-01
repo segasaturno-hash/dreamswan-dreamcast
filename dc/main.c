@@ -357,6 +357,12 @@ int main(int argc, char **argv) {
     if (g_set.lowres) { g_set.lowres = 0; ui_set_video(1); }   /* KOS arranca en 640x480: pasar a 240p */
     audio_init();
     ui_splash(3000);               /* pantalla de arranque DreamSwan, 3 s (A/B/START la saltan) */
+#ifdef WSDC_AMPTEST
+    for (int v = 1; v >= 0; v--) {      /* '&' junto a '¢' en 240p y en 480 */
+        if (g_set.lowres != v) ui_set_video(v);
+        for (int i = 0; i < 360; i++) ui_message("Marie & Elie  vs  cent \xC2\xA2", "AT&T & Co. -- 100\xC2\xA2 -- Caf\xC3\xA9", 0, NULL);
+    }
+#endif
 #ifdef WSDC_CREDITS_SHOT
     ui_credits(NULL);              /* prueba: ensenar los creditos nada mas arrancar */
 #endif
