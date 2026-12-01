@@ -1,27 +1,35 @@
 <#
-  wsdc - crea un disco de Dreamcast con tus ROMs de WonderSwan / WonderSwan Color.
-  Uso: arrastra una o varias ROMs (.ws / .wsc) o una carpeta sobre CREAR-DISCO.bat
-       (o: crear-disco.ps1 <rom o carpeta> [...])
+  DreamSwan - makes a ready-to-play Dreamcast disc (CDI for a CD-R, GDI for GDEMU / emulators) from the WonderSwan /
+  WonderSwan Color games you drag onto it. / Crea un disco de Dreamcast listo para jugar (CDI para CD-R, GDI para
+  GDEMU / emuladores) con los juegos de WonderSwan / WonderSwan Color que le arrastres.
 
-  Crea, junto a la ROM, la carpeta "<nombre> - Dreamcast" con:
-    <nombre>.cdi   para grabar en un CD-R y jugar en una Dreamcast real (o en emuladores)
-    GDI\disc.gdi   para GDEMU / Flycast
-  Con una sola ROM el disco arranca directamente el juego; con varias sale el explorador.
-  Comprueba el SHA1 de cada ROM contra las versiones probadas.
-  Sin programas externos salvo herramientas\cdi4dc.exe (img4dc, GPLv3).
+  Usage / Uso: drag files (.ws / .wsc), folders or compressed files (.zip .7z .rar ...) onto CREAR-DISCO.bat
+               arrastra ficheros (.ws / .wsc), carpetas o archivos comprimidos (.zip .7z .rar ...) sobre CREAR-DISCO.bat
+               (or / o: crear-disco.ps1 <path> [...])
+
+  Result / Resultado: folder "<name> - Dreamcast" next to the first item, with the .cdi and the GDI\ folder.
+  One game -> the disc boots it directly; several -> the DreamSwan file browser.
+  Folders / compressed files: by default one good copy of each game is kept (no bad dumps, trainers, hacks,
+  duplicates) plus the best fan translation of each game. CREAR-DISCO-TODO.bat keeps everything.
+  Too big for a CD-R (about 670 MB)? It makes several discs automatically.
+  Compressed files are opened with the tar.exe that comes with Windows 10/11 (zip, 7z, rar...); if that fails, with
+  7-Zip or WinRAR when they are installed. Nothing else is needed: herramientas\cdi4dc.exe (img4dc) is included.
 #>
-param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Roms)
+param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Entradas)
 $ErrorActionPreference = "Stop"
 $kit = Split-Path -Parent $PSScriptRoot
 $dc = Join-Path $kit "dreamcast"
 $cdi4dc = Join-Path $PSScriptRoot "cdi4dc.exe"
+$todo = ($env:DREAMSWAN_TODO -eq "1")
+$es = ((Get-UICulture).TwoLetterISOLanguageName -eq "es")
+function T([string]$en, [string]$esp) { if ($es) { return $esp } else { return $en } }
 
-if (-not $Roms -or $Roms.Count -eq 0) {
-    Write-Host "Arrastra una ROM de WonderSwan (.ws o .wsc), varias, o una carpeta sobre CREAR-DISCO.bat"
+if (-not $Entradas -or $Entradas.Count -eq 0) {
+    Write-Host (T "Drag your WonderSwan ROMs (.ws / .wsc), a folder or an archive (.zip .7z .rar) onto CREAR-DISCO.bat" "Arrastra tus ROMs de WonderSwan (.ws / .wsc), una carpeta o un archivo comprimido (.zip .7z .rar) sobre CREAR-DISCO.bat")
     exit 1
 }
 
-# Versiones probadas (SHA1). Nombres de GoodWSx / No-Intro.
+# Known dumps (SHA1): bad dumps are flagged. Names as in GoodWSx / No-Intro. / Volcados conocidos (SHA1).
 $conocidas = @{
     "5EAEAB859E5F647FAC354DAD285A311387EA126B" = @("Makaimura (J) [M]", "OK")
     "ED89041694A1C3B036FB386BAE40BC88C5313C0B" = @("Makaimura (J) [M][b1]", "MALA")
@@ -32,71 +40,99 @@ $conocidas = @{
     "A8F8D3EFC9B2D5741081E05F517D746EE5437F87" = @("Riviera - Yakusoku no Chi Riviera (J)", "OK")
 }
 
-# --- ROMs (ficheros sueltos o carpetas). -LiteralPath: los nombres llevan [ ] (GoodTools) ---
-$lista = New-Object System.Collections.Generic.List[string]
-foreach ($r in $Roms) {
-    if (Test-Path -LiteralPath $r -PathType Container) {
-        Get-ChildItem -LiteralPath $r -Recurse -File | Where-Object { $_.Extension -match '^\.(ws|wsc)$' } |
-            ForEach-Object { $lista.Add($_.FullName) }
-    } elseif (Test-Path -LiteralPath $r -PathType Leaf) {
-        if ($r -match '\.(ws|wsc)$') { $lista.Add((Get-Item -LiteralPath $r).FullName) }
-        else { Write-Warning "No es una ROM de WonderSwan (.ws/.wsc): $r" }
-    } else { Write-Warning "No existe: $r" }
-}
-if ($lista.Count -eq 0) { Write-Host "No hay ninguna ROM .ws / .wsc"; exit 1 }
+# --- sources: files, folders, archives (nested up to 3 levels). -LiteralPath: names have [ ] (GoodTools) ---
+$temp = Join-Path ([IO.Path]::GetTempPath()) ("DreamSwan-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$reRom = '\.(ws|wsc)$'
+$reArch = '\.(zip|7z|rar|tar|gz|tgz|bz2|xz)$'
+$roms = New-Object System.Collections.Generic.List[object]       # @{Path; Name; Set}  Set = came from a folder or archive
 
-# La Dreamcast tiene 16 MB de RAM: una ROM de mas de 8 MB (solo Beat Mania, 16 MB) no cabe entera; el emulador la
-# lee del disco por partes (bancos de 64 KB) segun la necesita.
-foreach ($g in @($lista | Where-Object { (Get-Item -LiteralPath $_).Length -gt 8MB })) {
-    Write-Host "  [i]  $(Split-Path $g -Leaf)  -> ROM grande ($([math]::Round((Get-Item -LiteralPath $g).Length / 1MB)) MB): se leera del disco por partes; puede ir algo justa de velocidad" -ForegroundColor Yellow
-}
-
-Write-Host ""
-Write-Host "Comprobando ROMs..."
-foreach ($f in $lista) {
-    $n = Split-Path $f -Leaf
-    $sha = (Get-FileHash -LiteralPath $f -Algorithm SHA1).Hash
-    if ($conocidas.ContainsKey($sha)) {
-        $c = $conocidas[$sha]
-        switch ($c[1]) {
-            "OK"      { Write-Host "  [OK] $n  -> version probada: $($c[0])" -ForegroundColor Green }
-            "MALA"    { Write-Host "  [!!] $n  -> VOLCADO DEFECTUOSO ($($c[0])): usa la version buena" -ForegroundColor Red }
-            "TRAINER" { Write-Host "  [!]  $n  -> version con trainer ($($c[0])): mejor la original" -ForegroundColor Yellow }
+function Extraer([string]$arch) {
+    $dest = Join-Path $temp ([guid]::NewGuid().ToString("N").Substring(0, 8))
+    [void][IO.Directory]::CreateDirectory($dest)
+    Write-Host ("  " + (T "Opening" "Abriendo") + ": " + (Split-Path $arch -Leaf))
+    # only the game files and nested compressed files are extracted (an archive can be hundreds of MB)
+    $pat = '*.ws', '*.WS', '*.wsc', '*.WSC', '*.zip', '*.ZIP', '*.7z', '*.7Z', '*.rar', '*.RAR'
+    $inc = @(); foreach ($p in $pat) { $inc += '--include'; $inc += $p }
+    $ea = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $ok = $false
+    try {
+        # tar complains (and returns an error) about every pattern that matches nothing: only "did anything come out?" counts
+        & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $arch -C $dest @inc 2>$null
+        $ok = ($null -ne (Get-ChildItem -LiteralPath $dest -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1))
+        if (-not $ok) {                                     # fallback: 7-Zip or WinRAR, only if the user already has them installed
+            $pf = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
+            $z = $pf | ForEach-Object { Join-Path $_ "7-Zip\7z.exe" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            $w = $pf | ForEach-Object { Join-Path $_ "WinRAR\WinRAR.exe" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if ($z) { & $z x -y -bso0 -bsp0 "-o$dest" -- $arch '*.ws' '*.wsc' '*.zip' '*.7z' '*.rar' -r }
+            elseif ($w) { & $w x -y -ibck -- $arch '*.ws' '*.wsc' "$dest\" }
+            $ok = ($null -ne (Get-ChildItem -LiteralPath $dest -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1))
         }
-    } else {
-        Write-Host "  [?]  $n  -> no esta en la lista de versiones probadas (puede funcionar igual)" -ForegroundColor Yellow
-        Write-Host "       SHA1 $sha"
+    } finally { $ErrorActionPreference = $ea }
+    if (-not $ok) { Write-Warning ((T "Could not open (extract it by hand and drag the folder)" "No se pudo abrir (extraelo a mano y arrastra la carpeta)") + ": $arch") }
+    return $dest
+}
+
+function Buscar([string]$ruta, [int]$prof, [bool]$conjunto) {
+    if (Test-Path -LiteralPath $ruta -PathType Container) {
+        foreach ($f in Get-ChildItem -LiteralPath $ruta -File -Recurse) {
+            if ($f.Name -match $reRom) { $roms.Add([pscustomobject]@{ Path = $f.FullName; Name = $f.Name; Set = $true }) }
+            elseif ($f.Name -match $reArch -and $prof -lt 3) { Buscar $f.FullName ($prof + 1) $true }
+        }
+    } elseif (Test-Path -LiteralPath $ruta -PathType Leaf) {
+        $nm = Split-Path $ruta -Leaf
+        if ($nm -match $reRom) { $roms.Add([pscustomobject]@{ Path = (Get-Item -LiteralPath $ruta).FullName; Name = $nm; Set = $conjunto }) }
+        elseif ($nm -match $reArch -and $prof -lt 3) { Buscar (Extraer (Get-Item -LiteralPath $ruta).FullName) ($prof + 1) $true }
+        else { Write-Warning ((T "Not a WonderSwan ROM or archive (.ws .wsc .zip .7z .rar)" "No es una ROM de WonderSwan ni un archivo comprimido (.ws .wsc .zip .7z .rar)") + ": $ruta") }
+    } else { Write-Warning ((T "Does not exist" "No existe") + ": $ruta") }
+}
+
+# --- romset filter: one good copy of each game + best fan translation (same rules as the DreamSwan test discs) ---
+function Version([string]$n) {
+    if ($n -match '\(V(\d+)\.(\d+)\)') { return [int]$Matches[1] * 1000 + [int]$Matches[2] }
+    if ($n -match '\(Rev (\d+)\)') { return [int]$Matches[1] * 1000 }
+    return 0
+}
+function Region([string]$n) {
+    if ($n -match '\((As|Asia)\b') { return 1 }
+    if ($n -match '\((J|Japan)\b|\(World') { return 3 }
+    return 2
+}
+function Filtrar($items) {
+    $mejor = @{}; $trad = @{}; $fuera = 0
+    foreach ($it in $items) {
+        $n = $it.Name
+        $low = $n.ToLowerInvariant()
+        $ext = [IO.Path]::GetExtension($low)
+        $base = ([IO.Path]::GetFileNameWithoutExtension($n) -replace '\s*[\(\[].*$', '').ToLowerInvariant()
+        $malo = ($low -match '\[(b|f|o|t|a|h)\d*\]') -or ($low -match '\(hack\)|\(pd\)|taikenban|\((beta|proto|demo|sample)')
+        if ($n -match '\[T([+-])([A-Za-z]+)([0-9.]*)[^\]]*\]') {
+            if ($malo) { $fuera++; continue }
+            $full = if ($Matches[1] -eq '+') { 1 } else { 0 }
+            $lang = $Matches[2].ToLowerInvariant().Substring(0, [Math]::Min(3, $Matches[2].Length))
+            $ver = 0.0; [void][double]::TryParse($Matches[3].Trim('.'), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$ver)
+            $sc = $full * 100000 + $ver
+            $k = "$base|$lang|$ext"
+            if (-not $trad.ContainsKey($k)) { $trad[$k] = @($sc, $it) }
+            elseif ($sc -gt $trad[$k][0]) { $trad[$k] = @($sc, $it); $fuera++ } else { $fuera++ }
+            continue
+        }
+        if ($malo) { $fuera++; continue }
+        $reg = Region $n
+        $sc = $reg * 1000000 + (Version $n) * 10 + $(if ($n.Contains('[!]')) { 1 } else { 0 })
+        $k = "$base|$ext"
+        if (-not $mejor.ContainsKey($k)) { $mejor[$k] = @($sc, $it, $reg, $base) }
+        elseif ($sc -gt $mejor[$k][0]) { $mejor[$k] = @($sc, $it, $reg, $base); $fuera++ } else { $fuera++ }
     }
+    $conJ = @{}
+    foreach ($v in $mejor.Values) { if ($v[2] -ne 1) { $conJ[$v[3]] = $true } }
+    $sel = New-Object System.Collections.Generic.List[object]
+    foreach ($v in $mejor.Values) {
+        if ($v[2] -eq 1 -and $conJ.ContainsKey($v[3])) { $fuera++; continue }      # Asian release only when there is no Japanese one
+        $sel.Add($v[1])
+    }
+    foreach ($v in $trad.Values) { $sel.Add($v[1]) }
+    return @{ Sel = $sel; Fuera = $fuera }
 }
-
-# --- nombres dentro del disco: ISO9660 basico (mayusculas, max. 30 caracteres) ---
-function NombreIso([string]$f, $usados) {
-    $b = [IO.Path]::GetFileNameWithoutExtension($f)
-    $e = [IO.Path]::GetExtension($f).ToUpper()
-    $b = ($b -replace '\s*[\(\[].*$', '')                      # fuera "(J) [M]..."
-    $b = ($b.ToUpper() -replace '[^A-Z0-9]+', '_').Trim('_')
-    if (-not $b) { $b = "JUEGO" }
-    $max = 30 - $e.Length
-    if ($b.Length -gt $max) { $b = $b.Substring(0, $max).Trim('_') }
-    $nom = $b + $e; $i = 2
-    while ($usados.Contains($nom)) { $s = "_$i"; $nom = $b.Substring(0, [Math]::Min($b.Length, $max - $s.Length)) + $s + $e; $i++ }
-    [void]$usados.Add($nom)
-    return $nom
-}
-
-$primera = $lista[0]
-if ($lista.Count -eq 1) {
-    $base = [IO.Path]::GetFileNameWithoutExtension($primera)
-    $titulo = ($base -replace '\s*[\(\[].*$', '')
-    if ($base.Length -gt 60) { $base = $base.Substring(0, 60).TrimEnd() }    # carpeta y .cdi: rutas cortas (cdi4dc.exe no admite rutas de mas de 260)
-} else {
-    $base = "WonderSwan"
-    $titulo = "WONDERSWAN"
-}
-$out = Join-Path (Split-Path -Parent $primera) "$base - Dreamcast"
-[void][IO.Directory]::CreateDirectory($out)
-$gdiDir = Join-Path $out "GDI"
-[void][IO.Directory]::CreateDirectory($gdiDir)
 
 # --- generador ISO9660 (C#), el mismo que el kit de BennuGD2 para Dreamcast ---
 Add-Type -TypeDefinition @"
@@ -262,63 +298,176 @@ public static class WsIso {
 }
 "@
 
-# --- IP.BIN con el titulo (campo "software name": 128 bytes en 0x80) ---
-function IpConTitulo([string]$origen, [string]$destino) {
+# --- IP.BIN with the title ("software name" field: 128 bytes at 0x80) ---
+function IpConTitulo([string]$origen, [string]$destino, [string]$titulo) {
     $ip = [IO.File]::ReadAllBytes($origen)
     $t = (($titulo.ToUpper() -replace '[^ -~]', '?') + (" " * 128)).Substring(0, 128)
     for ($i = 0; $i -lt 128; $i++) { $ip[0x80 + $i] = [byte][char]$t[$i] }
     [IO.File]::WriteAllBytes($destino, $ip)
 }
 
-$vol = ($titulo.ToUpper() -replace '[^A-Z0-9_]', '_')
-if ($vol.Length -gt 32) { $vol = $vol.Substring(0, 32) }
+# --- short names inside the disc (plain ISO9660: upper case, 30 characters max); the real name goes in Rock Ridge ---
+function NombreIso([string]$f, $usados) {
+    $b = [IO.Path]::GetFileNameWithoutExtension($f)
+    $e = [IO.Path]::GetExtension($f).ToUpper()
+    $b = ($b -replace '\s*[\(\[].*$', '')
+    $b = ($b.ToUpper() -replace '[^A-Z0-9]+', '_').Trim('_')
+    if (-not $b) { $b = "GAME" }
+    $max = 30 - $e.Length
+    if ($b.Length -gt $max) { $b = $b.Substring(0, $max).Trim('_') }
+    $nom = $b + $e; $i = 2
+    while ($usados.Contains($nom)) { $s = "_$i"; $nom = $b.Substring(0, [Math]::Min($b.Length, $max - $s.Length)) + $s + $e; $i++ }
+    [void]$usados.Add($nom)
+    return $nom
+}
 
-function Ficheros([string]$primero) {
+function Ficheros($grupo, [string]$primero) {
     $d = New-Object 'System.Collections.Generic.Dictionary[string,string]'
     $usados = New-Object 'System.Collections.Generic.HashSet[string]'
     [void]$usados.Add("1ST_READ.BIN")
     [WsIso]::Rr.Clear()
-    foreach ($f in $lista) {
-        $iso = NombreIso $f $usados
-        $d[$iso] = $f
-        [WsIso]::Rr[$iso.ToUpperInvariant()] = [IO.Path]::GetFileName($f)     # nombre real (Rock Ridge): largo, con espacios y acentos
+    foreach ($it in $grupo) {
+        $iso = NombreIso $it.Name $usados
+        $d[$iso] = $it.Path
+        [WsIso]::Rr[$iso.ToUpperInvariant()] = $it.Name        # real name (Rock Ridge): long, spaces, accents, symbols
     }
     $d["1ST_READ.BIN"] = $primero
-    return , $d                          # la coma evita que PowerShell lo convierta en una lista de pares
+    return , $d                          # the comma stops PowerShell from turning it into a list of pairs
 }
 
-$tmp = Join-Path $out "tmp"
-[void][IO.Directory]::CreateDirectory($tmp)
-try {
-    # --- CDI: CD-R de dos sesiones (audio + datos desde el sector 11702), 1ST_READ.BIN codificado ---
-    $nomCdi = ($base -replace '[\\/:*?"<>|]', '_') + ".cdi"
-    $cdi = Join-Path $out $nomCdi
-    Write-Host ""
-    Write-Host "Creando CDI (CD-R)..."
-    $ipc = Join-Path $tmp "IP_CDI.BIN"; IpConTitulo (Join-Path $dc "IP_CDI.BIN") $ipc
-    $iso = Join-Path $tmp "datos.iso"
-    [WsIso]::Build((Ficheros (Join-Path $dc "1ST_READ_CDI.BIN")), $ipc, $iso, 11702, $vol)
-    $log = & $cdi4dc $iso $cdi 2>&1
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cdi)) { $log | Out-String | Write-Host; throw "cdi4dc ha fallado" }
+# CD-R: about 670 MB of data per disc; GD-ROM / GDEMU: about 950 MB
+function Agrupar($items, [long]$limite) {
+    $grupos = New-Object System.Collections.Generic.List[object]
+    $cur = New-Object System.Collections.Generic.List[object]; $uso = [long]2MB
+    foreach ($it in ($items | Sort-Object { $_.Name })) {
+        $sz = [long]([math]::Ceiling($it.Size / 2048.0) * 2048) + 2048
+        if ($cur.Count -gt 0 -and ($uso + $sz) -gt $limite) { $grupos.Add($cur); $cur = New-Object System.Collections.Generic.List[object]; $uso = [long]2MB }
+        $cur.Add($it); $uso += $sz
+    }
+    if ($cur.Count -gt 0) { $grupos.Add($cur) }
+    return , $grupos
+}
 
-    # --- GDI: GD-ROM (GDEMU, Flycast): pista 3 desde el sector 45000, 1ST_READ.BIN sin codificar ---
-    Write-Host "Creando GDI (GDEMU / emuladores)..."
-    $ipg = Join-Path $tmp "IP_GDI.BIN"; IpConTitulo (Join-Path $dc "IP_GDI.BIN") $ipg
-    [WsIso]::Build((Ficheros (Join-Path $dc "1ST_READ.BIN")), $ipg, (Join-Path $gdiDir "track03.iso"), 45000, $vol)
-    Copy-Item -LiteralPath (Join-Path $dc "track01.iso") -Destination $gdiDir -Force
-    Copy-Item -LiteralPath (Join-Path $dc "track02.raw") -Destination $gdiDir -Force
-    Set-Content -LiteralPath (Join-Path $gdiDir "disc.gdi") -Encoding ASCII -Value @(
+function HacerCdi($grupo, [string]$cdi, [string]$titulo, [string]$vol) {
+    $w = Join-Path $temp "w"; [void][IO.Directory]::CreateDirectory($w)
+    $ipc = Join-Path $w "IP_CDI.BIN"; IpConTitulo (Join-Path $dc "IP_CDI.BIN") $ipc $titulo
+    $iso = Join-Path $w "datos.iso"
+    [WsIso]::Build((Ficheros $grupo (Join-Path $dc "1ST_READ_CDI.BIN")), $ipc, $iso, 11702, $vol)
+    $ea = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { $log = & $cdi4dc $iso $cdi 2>&1 } finally { $ErrorActionPreference = $ea }
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cdi)) { $log | Out-String | Write-Host; throw "cdi4dc failed" }
+    Remove-Item -LiteralPath $w -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function HacerGdi($grupo, [string]$dir, [string]$titulo, [string]$vol) {
+    [void][IO.Directory]::CreateDirectory($dir)
+    $w = Join-Path $temp "w"; [void][IO.Directory]::CreateDirectory($w)
+    $ipg = Join-Path $w "IP_GDI.BIN"; IpConTitulo (Join-Path $dc "IP_GDI.BIN") $ipg $titulo
+    [WsIso]::Build((Ficheros $grupo (Join-Path $dc "1ST_READ.BIN")), $ipg, (Join-Path $dir "track03.iso"), 45000, $vol)
+    Copy-Item -LiteralPath (Join-Path $dc "track01.iso") -Destination $dir -Force
+    Copy-Item -LiteralPath (Join-Path $dc "track02.raw") -Destination $dir -Force
+    Set-Content -LiteralPath (Join-Path $dir "disc.gdi") -Encoding ASCII -Value @(
         "3",
         "1 0 4 2048 track01.iso 0",
         "2 450 0 2352 track02.raw 0",
         "3 45000 4 2048 track03.iso 0"
     )
-} finally {
-    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $w -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$mb = [math]::Round((Get-Item -LiteralPath $cdi).Length / 1MB, 1)
-Write-Host ""
-Write-Host "Listo ($($lista.Count) ROM):" -ForegroundColor Green
-Write-Host "  CD-R: $cdi ($mb MB)  -> grabalo con ImgBurn, Alcohol 120% o DiscJuggler"
-Write-Host "  GDI : $gdiDir\disc.gdi  -> copia la carpeta GDI a tu GDEMU o abrelo en Flycast"
+# =============================== main ===============================
+try {
+    [void][IO.Directory]::CreateDirectory($temp)
+    Write-Host (T "Looking for games..." "Buscando juegos...")
+    foreach ($e in $Entradas) { Buscar $e 0 $false }
+    if ($roms.Count -eq 0) { Write-Host (T "No WonderSwan games (.ws / .wsc) found." "No se ha encontrado ningun juego de WonderSwan (.ws / .wsc)."); exit 1 }
+    $primerItem = (Get-Item -LiteralPath $Entradas[0]).FullName
+    $origen = Split-Path -Parent $primerItem
+
+    # one good copy of each game when a folder or compressed file was dragged (CREAR-DISCO-TODO.bat: everything)
+    $sueltas = @($roms | Where-Object { -not $_.Set })
+    $conj = @($roms | Where-Object { $_.Set })
+    $lista = New-Object System.Collections.Generic.List[object]
+    foreach ($x in $sueltas) { $lista.Add($x) }
+    $fuera = 0
+    if ($conj.Count -gt 0) {
+        if ($todo) { foreach ($x in $conj) { $lista.Add($x) } }
+        else { $r = Filtrar $conj; foreach ($x in $r.Sel) { $lista.Add($x) }; $fuera = $r.Fuera }
+    }
+    Write-Host ((T "Games found" "Juegos encontrados") + ": $($roms.Count)" + $(if ($fuera -gt 0) { "  -  " + (T "left out (bad dumps, hacks, duplicates)" "descartados (volcados malos, hacks, repetidos)") + ": $fuera" } else { "" }))
+
+    # check each one (SHA1: known bad dumps, identical copies)
+    Write-Host ""
+    Write-Host (T "Checking..." "Comprobando...")
+    $vistos = @{}; $final = New-Object System.Collections.Generic.List[object]; $dup = 0; $desc = 0; $conocida = 0
+    foreach ($it in ($lista | Sort-Object { $_.Name })) {
+        $fi = Get-Item -LiteralPath $it.Path
+        $sha = (Get-FileHash -LiteralPath $it.Path -Algorithm SHA1).Hash
+        if ($vistos.ContainsKey($sha)) { $dup++; continue }
+        $vistos[$sha] = 1
+        $c = $conocidas[$sha]
+        if ($c) {
+            $conocida++
+            if ($c[1] -eq "MALA" -and $it.Set) { Write-Host ("  [!!] " + $it.Name + "  -> " + (T "bad dump, left out" "volcado defectuoso, descartado")) -ForegroundColor Red; continue }
+            if ($c[1] -eq "MALA") { Write-Host ("  [!!] " + $it.Name + "  -> " + (T "BAD DUMP (" "VOLCADO DEFECTUOSO (") + $c[0] + (T "): use the good version" "): usa la version buena")) -ForegroundColor Red }
+            if ($c[1] -eq "TRAINER") { Write-Host ("  [!]  " + $it.Name + "  -> " + (T "version with trainer (" "version con trainer (") + $c[0] + ")") -ForegroundColor Yellow }
+        }
+        if ($fi.Length -gt 8MB) {
+            Write-Host ("  [i]  " + $it.Name + "  -> " + (T "big game (" "juego grande (") + [math]::Round($fi.Length / 1MB) + (T " MB): read from the disc in parts, may run a bit tight" " MB): se lee del disco por partes, puede ir algo justo")) -ForegroundColor Yellow
+        }
+        $it | Add-Member -NotePropertyName Size -NotePropertyValue $fi.Length -Force
+        $final.Add($it)
+    }
+    if ($dup -gt 0) { Write-Host ("  " + (T "Identical copies skipped" "Copias identicas omitidas") + ": $dup") }
+    if ($final.Count -eq 0) { Write-Host (T "Nothing left to put on a disc." "No queda nada que meter en el disco."); exit 1 }
+
+    $unica = ($final.Count -eq 1)
+    if ($unica) {
+        $nombre0 = [IO.Path]::GetFileNameWithoutExtension($final[0].Name)
+        $titulo = ($nombre0 -replace '\s*[\(\[].*$', '')
+        $base = if ($nombre0.Length -gt 60) { $nombre0.Substring(0, 60).TrimEnd() } else { $nombre0 }   # short paths: cdi4dc.exe does not accept more than 260
+    } else { $base = "DreamSwan"; $titulo = "DREAMSWAN" }
+    $base = ($base -replace '[\\/:*?"<>|]', '_')
+    $out = Join-Path $origen "$base - Dreamcast"
+    [void][IO.Directory]::CreateDirectory($out)
+    ($final | ForEach-Object { $_.Name }) | Set-Content -LiteralPath (Join-Path $out "games.txt") -Encoding UTF8
+
+    $gCdi = Agrupar $final (670MB)
+    $gGdi = Agrupar $final (950MB)
+    $vol0 = ($titulo.ToUpper() -replace '[^A-Z0-9_]', '_'); if ($vol0.Length -gt 28) { $vol0 = $vol0.Substring(0, 28) }
+
+    Write-Host ""
+    Write-Host (T "Creating CDI (CD-R)..." "Creando CDI (CD-R)...")
+    $cdis = @()
+    for ($i = 0; $i -lt $gCdi.Count; $i++) {
+        $n = $gCdi.Count
+        $arch = if ($n -eq 1) { "$base.cdi" } else { "$base - " + (T "disc" "disco") + " $($i + 1) " + (T "of" "de") + " $n.cdi" }
+        $cdi = Join-Path $out $arch
+        $tit = if ($n -eq 1) { $titulo } else { "$titulo $($i + 1)/$n" }
+        $v = if ($n -eq 1) { $vol0 } else { "${vol0}_$($i + 1)" }
+        Write-Host ("  " + $arch + "  (" + $gCdi[$i].Count + " " + (T "games" "juegos") + ")")
+        HacerCdi $gCdi[$i] $cdi $tit $v
+        $cdis += $cdi
+    }
+
+    Write-Host (T "Creating GDI (GDEMU / emulators)..." "Creando GDI (GDEMU / emuladores)...")
+    $gdis = @()
+    for ($i = 0; $i -lt $gGdi.Count; $i++) {
+        $n = $gGdi.Count
+        $dir = if ($n -eq 1) { Join-Path $out "GDI" } else { Join-Path $out "GDI $($i + 1)" }
+        $tit = if ($n -eq 1) { $titulo } else { "$titulo $($i + 1)/$n" }
+        $v = if ($n -eq 1) { $vol0 } else { "${vol0}_$($i + 1)" }
+        Write-Host ("  " + (Split-Path $dir -Leaf) + "  (" + $gGdi[$i].Count + " " + (T "games" "juegos") + ")")
+        HacerGdi $gGdi[$i] $dir $tit $v
+        $gdis += $dir
+    }
+
+    Write-Host ""
+    Write-Host ((T "Ready" "Listo") + " ($($final.Count) " + (T "games" "juegos") + "):") -ForegroundColor Green
+    foreach ($c in $cdis) { Write-Host ("  CD-R: " + $c + " (" + [math]::Round((Get-Item -LiteralPath $c).Length / 1MB, 1) + " MB)") }
+    Write-Host ("        " + (T "-> burn each one to a CD-R with ImgBurn, Alcohol 120% or DiscJuggler" "-> graba cada uno en un CD-R con ImgBurn, Alcohol 120% o DiscJuggler"))
+    foreach ($g in $gdis) { Write-Host ("  GDI : " + (Join-Path $g "disc.gdi")) }
+    Write-Host ("        " + (T "-> copy the GDI folder to your GDEMU or open disc.gdi in Flycast" "-> copia la carpeta GDI a tu GDEMU o abre disc.gdi en Flycast"))
+} finally {
+    Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+}

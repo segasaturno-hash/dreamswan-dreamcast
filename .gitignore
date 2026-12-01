@@ -9,3 +9,8 @@ romdisk_dir/
 *.iso
 *.raw
 build-kit/
+*.cdi
+*.7z
+*.zip
+*.rar
+*.webp.bak

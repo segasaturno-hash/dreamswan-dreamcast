@@ -1,38 +1,40 @@
 DreamSwan - emulador de WonderSwan / WonderSwan Color para Dreamcast
 ====================================================================
-Al arrancar muestra 3 segundos la pantalla de DreamSwan (A/B/START la saltan). Los creditos
-estan en el menu de pausa ("Creditos") y en el explorador de ROMs (boton Y).
+(English: README-EN.txt)
 
 COMO SE USA
-1. Arrastra tu ROM de WonderSwan (.ws o .wsc) encima de CREAR-DISCO.bat
-   (tambien varias ROMs a la vez, o una carpeta con ROMs).
-2. Junto a la ROM aparece la carpeta "<nombre> - Dreamcast" con:
-   - <nombre>.cdi : graba esta imagen en un CD-R (ImgBurn, Alcohol 120%, DiscJuggler)
-                    y juega en tu Dreamcast real. Tambien vale para emuladores.
-   - GDI\         : copia esta carpeta a tu GDEMU, o abre disc.gdi en Flycast.
-3. Con una sola ROM el disco arranca el juego directamente. Con varias sale un explorador.
+  Arrastra tus juegos encima de CREAR-DISCO.bat. Vale arrastrar:
+    - ficheros .ws / .wsc (uno o varios),
+    - una carpeta,
+    - ficheros comprimidos (.zip, .7z, .rar ...), enteros.
+  Al terminar aparece, junto a lo que arrastraste, la carpeta "DreamSwan - Dreamcast" (o
+  "<nombre> - Dreamcast" si es un solo juego) con:
+    - el .cdi : graba esta imagen en un CD-R (ImgBurn, Alcohol 120%, DiscJuggler) y
+                juega en tu Dreamcast real. Tambien vale para emuladores.
+    - GDI\    : copia esta carpeta a tu GDEMU, o abre disc.gdi en Flycast.
+  Con un solo juego el disco lo arranca directamente. Con varios sale el explorador.
 
-NOMBRES DE LAS ROMS
-  En el disco se guardan con su nombre REAL (Rock Ridge, que lee la Dreamcast): largos
-  (hasta unos 180 caracteres), con mayusculas y minusculas, espacios, parentesis, corchetes,
-  acentos, ene, "&"... tal como los tengas en el PC. Lo que no sale en pantalla son los
-  caracteres fuera de Latin-1 (japones, chino...): se ven como "?", pero la ROM abre igual.
-  En el explorador los nombres de mas de 44 caracteres se desplazan solos en la fila elegida.
-  (Cada nombre lleva ademas uno corto en mayusculas para lectores antiguos.)
+  Si arrastras una carpeta o un comprimido, el programa se queda con UNA buena copia de cada
+  juego (sin volcados malos, trainers, hacks ni repetidos) y con la mejor traduccion de
+  aficionados de cada uno. Si lo quieres TODO tal cual, arrastra sobre CREAR-DISCO-TODO.bat.
+  Si no caben en un CD-R (unos 670 MB), crea varios discos solo ("disco 1 de 3"...).
+  El fichero games.txt de la carpeta resultante lista lo que ha entrado.
 
-No se incluye ninguna ROM: usa tus propias copias. El programa comprueba el SHA1
-de cada ROM y te avisa si no es la version probada, si es un volcado defectuoso
-([b1], [b2]...) o si lleva trainer ([t1], [t2]...).
+  Los comprimidos se abren con el tar.exe que trae Windows 10/11 (zip, 7z, rar...). Si
+  alguno no se pudiera abrir, extraelo a una carpeta y arrastra la carpeta (o instala
+  7-Zip / WinRAR: si estan, los usa de segunda opcion).
+  Consejo: arrastra una carpeta o un comprimido en vez de cientos de ficheros sueltos
+  (Windows limita la longitud de la orden).
 
-VERSIONES PROBADAS
-  Makaimura (J) [M].ws  (Makaimura for WonderSwan)
-    CRC32 00B31FBB
-    MD5   F06BEAFF2703728BAA8DDDC0DDEB7094
-    SHA1  5EAEAB859E5F647FAC354DAD285A311387EA126B
-  Riviera - Yakusoku no Chi Riviera (Japan).wsc
-    CRC32 2460B45A
-    MD5   3E62A6B6AF656FCAC225CD02446ACB9D
-    SHA1  A8F8D3EFC9B2D5741081E05F517D746EE5437F87
+  DreamSwan no incluye ningun juego. Usa solo copias que tengas derecho a usar, por ejemplo
+  volcados de tus propios cartuchos.
+
+NOMBRES
+  En el disco los juegos se guardan con su nombre REAL (Rock Ridge, que lee la Dreamcast):
+  largos (hasta unos 180 caracteres), con mayusculas y minusculas, espacios, parentesis,
+  corchetes, acentos, ene, "&"... tal como los tengas en el PC. Lo que no sale en pantalla
+  son los caracteres fuera de Latin-1 (japones, chino...): se ven como "?", pero el juego
+  abre igual. En el explorador los nombres de mas de 44 caracteres se desplazan solos.
 
 MANDOS
   Juegos horizontales: cruceta = cruceta X; stick o L+cruceta = cruceta Y;
@@ -41,10 +43,11 @@ MANDOS
   menu le da la vuelta si hiciera falta. Cruceta = cruceta Y; stick y botones
   frontales = cruceta X; L = boton B; R = boton A.
   MENU: manten START un momento (o L+R+START): guardar/cargar estado, copiar la
-  partida a la VMU, Opciones, reiniciar, cargar otra ROM, salir.
+  partida a la VMU, Opciones, reiniciar, cargar otro juego, creditos, salir.
   OPCIONES: modo de video 240p / 480, pantalla, contador de FPS, intercambiar A/B,
   giro, partidas en la VMU, idioma, y "Guardar ajustes en la VMU" (1 bloque; sin eso
   las opciones vuelven a las de fabrica al apagar).
+  En el explorador: A abre, B sube, izquierda/derecha cambian de pagina, Y = creditos.
 
 IDIOMA
   El emulador arranca en ingles. Opciones > Language > Español, y despues
@@ -66,7 +69,7 @@ PARTIDAS
   primera VMU que encuentre: un fichero por juego ("WS" + codigo), con icono y nombre.
   La primera vez que un juego guarda, el emulador PREGUNTA si quieres copiarla en la VMU
   y cuantos bloques ocupa. Si dices que si, a partir de ahi se copia sola unos segundos
-  despues de cada guardado (en segundo plano), y al abrir el menu, cambiar de ROM o salir.
+  despues de cada guardado (en segundo plano), y al abrir el menu, cambiar de juego o salir.
   Si dices que no, no vuelve a preguntar hasta la proxima vez que arranques el juego; en
   el menu esta "Copiar partida a la VMU" para hacerlo cuando quieras.
   Opciones > Partidas en la VMU: Preguntar (de fabrica), Siempre (sin preguntar) o
@@ -82,24 +85,25 @@ ESTADOS GUARDADOS (SAVESTATES)
   El estado se guarda al instante en memoria (cargarlo es inmediato) y se copia en la
   VMU en segundo plano ("Estado guardado en la VMU" cuando acaba, unos 2 s). Al
   apagar, quedan los de la VMU y se pueden cargar otro dia.
-  Ocupan unos 17 bloques en Makaimura y unos 33 en Riviera (la VMU tiene 200). Si no
-  cabe, el estado se queda solo en memoria y te avisa.
+  Ocupan entre unos 15 y unos 35 bloques (la VMU tiene 200). Si no cabe, el estado se
+  queda solo en memoria y te avisa.
   Ojo: el estado incluye la partida del cartucho. Si cargas un estado antiguo, la
   partida guardada dentro del juego vuelve tambien a como estaba entonces.
-  Un estado de otro juego o de una version distinta de wsdc no se carga (te avisa).
+  Un estado de otro juego o de una version distinta de DreamSwan no se carga (te avisa).
 
 LIMITACIONES
-  Probado en Flycast; en consola real puede ir mas justo en las zonas con mas carga.
-  ROMs de mas de 8 MB no caben enteras en la memoria de la Dreamcast (16 MB en total): en
-  el set completo solo Beat Mania (16 MB). El emulador guarda 7 MB en memoria y lee el resto
-  del disco por partes cuando el juego las pide (cada parte tarda unos 35 ms; en una
-  partida se leen unas 40). Beat Mania funciona, pero es un juego muy exigente: en las
-  canciones va al 88-100 % de velocidad, con algun corte de sonido.
+  Probado sobre todo en Flycast; en consola real puede ir mas justo en las zonas con mas
+  carga. Los juegos de mas de 8 MB (los mas grandes de WonderSwan, 16 MB) no caben enteros
+  en la memoria de la Dreamcast (16 MB en total): el emulador guarda 7 MB en memoria y lee
+  el resto del disco por partes cuando el juego las pide. Funcionan, pero son muy exigentes
+  y pueden ir algo lentos.
 
 CREDITOS Y LICENCIAS
   DreamSwan: Alfon "Ryo Suzuki" (www.segasaturno.com), con ayuda de Claude como asistente de
   programacion. Nucleo de emulacion propio, escrito desde cero con la documentacion
-  publica de WSdev. Hecho con KallistiOS.
+  publica de WSdev. Hecho con KallistiOS. Codigo fuente y licencia (carpeta licencias\):
+  https://github.com/segasaturno-hash/wonderswan-dreamcast
   herramientas\cdi4dc.exe: img4dc de SiZiOUS / Kazade, licencia GNU GPL v3
-  (herramientas\img4dc-LICENSE.txt). Codigo fuente: https://github.com/Kazade/img4dc
+  (licencias\img4dc-LICENSE.txt). Codigo fuente: https://github.com/Kazade/img4dc
   (compilado para Windows sin cambios; solo se anade realpath(), ver cdi4dc_win_compat.c).
+  Mas avisos de terceros: licencias\AVISOS.txt

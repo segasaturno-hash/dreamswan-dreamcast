@@ -1,0 +1,22 @@
+DreamSwan - third-party notices / avisos de terceros
+====================================================
+
+DreamSwan itself (the emulator in dreamcast\1ST_READ*.BIN) is original code. Source code:
+https://github.com/segasaturno-hash/wonderswan-dreamcast  (licence: DreamSwan-LICENSE.txt)
+
+It is built with:
+  - KallistiOS (KOS) - the Dreamcast homebrew operating system / libraries. Licence: KallistiOS-LICENSE.txt
+  - zlib - compression of save data and save states. Licence: zlib-LICENSE.txt
+  - The Dreamcast boot sector (IP.BIN) is generated with KallistiOS' own "makeip" tool.
+
+Included tool:
+  - herramientas\cdi4dc.exe - img4dc by SiZiOUS / Kazade, licence GNU GPL v3 (img4dc-LICENSE.txt).
+    Source: https://github.com/Kazade/img4dc . Compiled for Windows without changes except for a realpath()
+    helper (herramientas\cdi4dc_win_compat.c). It is a separate program run by crear-disco.ps1.
+
+Compressed files are opened with the tar.exe that comes with Windows (libarchive), or with 7-Zip / WinRAR if you
+have them installed. Nothing from those programs is distributed here.
+
+DreamSwan contains no game data of any kind. WonderSwan, WonderSwan Color and SwanCrystal are trademarks of their
+respective owners (Bandai / Bandai Namco); DreamSwan is an independent fan project and is not affiliated with or
+endorsed by them. Use only copies of games you have the right to use (for example dumps of cartridges you own).

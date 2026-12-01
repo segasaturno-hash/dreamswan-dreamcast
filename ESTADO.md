@@ -40,6 +40,19 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-12-01 (14): DreamSwan, nombres reales y kit para publicar
+- Nombre DreamSwan: splash de 3 s (assets/dreamswan.webp -> dc/splash_img.c con tools/gen-splash.py), creditos (pausa y Y en el
+  explorador), '&' propia (la de la BIOS parecia un centavo).
+- Nombres de ROM reales en el disco: Rock Ridge (NM + SP) en el generador de crear-disco.ps1; KOS lo lee (hasta ~180 bytes UTF-8).
+  Explorador con UTF-8, scroll de nombres largos y rutas de 400 bytes.
+- Kit para publicar (sin 7-Zip ni ROMs): CREAR-DISCO.bat acepta ficheros, carpetas y comprimidos (zip/7z/rar con el tar.exe de
+  Windows; 7-Zip/WinRAR solo si ya estan instalados). Carpeta/comprimido = una buena copia de cada juego + mejor traduccion
+  (CREAR-DISCO-TODO.bat = todo). Varios discos si no cabe: CD-R 670 MB de datos (la sesion 2 empieza en el sector 11702), GDI 950 MB.
+  Probado con el GoodWSx 7z: 375 ROMs -> 213 (= la lista a mano), 1 CDI de 673 MB; modo TODO -> 2 CDI + 1 GDI.
+- LICENSE (MIT, por defecto: cambiable), kit/licencias (KOS, zlib, img4dc, AVISOS), README.md y kit/README-EN.txt. La imagen de
+  arranque no entra en la licencia MIT.
+- Pendiente antes de publicar: decidir la licencia y los derechos de la imagen del splash; subir a GitHub solo cuando lo pida el usuario.
+
 ## 2026-12-01 (13): lotes 14 y 15 (23 juegos, ultimos) y dos arreglos
 - Lote 14: Tetsujin 28 Gou .. With You Mitsumete Itai (15). Lote 15: Wizardry .. XI Little (8). Todos bien; PVR = software.
 - Voz PCM de Bandai (Tonpusou, Digital Partner, Glocal Hexcite): el controlador arranca la voz escribiendo solo el periodo

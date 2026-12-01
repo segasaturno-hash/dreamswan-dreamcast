@@ -16,13 +16,13 @@ sh-elf-objcopy -R .stack -O binary "$HERE/wsdc.elf" "$OUT/dreamcast/1ST_READ.BIN
 SCR=$KOS_BASE/utils/scramble/scramble
 [ -x "$SCR" ] || make -s -C "$KOS_BASE/utils/scramble" > /dev/null
 "$SCR" "$OUT/dreamcast/1ST_READ.BIN" "$OUT/dreamcast/1ST_READ_CDI.BIN"
-"$KOS_BASE/utils/makeip/makeip" -f -g "WSDC" -c "WSDC" -i "GD-ROM1/1" "$OUT/dreamcast/IP_GDI.BIN" > /dev/null
-"$KOS_BASE/utils/makeip/makeip" -f -g "WSDC" -c "WSDC" -i "CD-ROM1/1" "$OUT/dreamcast/IP_CDI.BIN" > /dev/null
+"$KOS_BASE/utils/makeip/makeip" -f -g "DREAMSWAN" -c "DREAMSWAN" -i "GD-ROM1/1" "$OUT/dreamcast/IP_GDI.BIN" > /dev/null
+"$KOS_BASE/utils/makeip/makeip" -f -g "DREAMSWAN" -c "DREAMSWAN" -i "CD-ROM1/1" "$OUT/dreamcast/IP_CDI.BIN" > /dev/null
 
 # pistas 1 y 2 del GDI (iguales para cualquier juego)
 W=$(mktemp -d); trap "rm -rf $W" EXIT
-mkdir -p "$W/t1"; echo "wsdc - WonderSwan para Dreamcast" > "$W/t1/LEEME.TXT"
-xorriso -as mkisofs -quiet -V WSDC -o "$W/t1.iso" "$W/t1"
+mkdir -p "$W/t1"; echo "DreamSwan - WonderSwan for Dreamcast" > "$W/t1/README.TXT"
+xorriso -as mkisofs -quiet -V DREAMSWAN -o "$W/t1.iso" "$W/t1"
 cp "$W/t1.iso" "$OUT/dreamcast/track01.iso"; truncate -s $((300 * 2048)) "$OUT/dreamcast/track01.iso"
 dd if=/dev/zero of="$OUT/dreamcast/track02.raw" bs=2352 count=300 status=none
 
@@ -34,9 +34,16 @@ cp "$IMG4DC/license.txt" "$OUT/herramientas/img4dc-LICENSE.txt"
 cp "$HERE/kit/cdi4dc_win_compat.c" "$OUT/herramientas/"
 
 cp "$HERE/kit/herramientas/crear-disco.ps1" "$OUT/herramientas/"
-cp "$HERE/kit/CREAR-DISCO.bat" "$HERE/kit/LEEME.txt" "$OUT/"
+cp "$HERE/kit/CREAR-DISCO.bat" "$HERE/kit/CREAR-DISCO-TODO.bat" "$HERE/kit/LEEME.txt" "$HERE/kit/README-EN.txt" "$OUT/"
+# licencias de lo que lleva el disco (KallistiOS, zlib) y del programa de imagen incluido
+mkdir -p "$OUT/licencias"
+cp "$KOS_BASE/doc/LICENSE.md" "$OUT/licencias/KallistiOS-LICENSE.txt"
+cp "$HERE/kit/licencias/zlib-LICENSE.txt" "$HERE/kit/licencias/AVISOS.txt" "$OUT/licencias/"
+cp "$IMG4DC/license.txt" "$OUT/licencias/img4dc-LICENSE.txt"
+cp "$HERE/LICENSE" "$OUT/licencias/DreamSwan-LICENSE.txt"
 # fin de linea de Windows
-for f in "$OUT/CREAR-DISCO.bat" "$OUT/LEEME.txt" "$OUT/herramientas/crear-disco.ps1" "$OUT/herramientas/img4dc-LICENSE.txt"; do
+for f in "$OUT/CREAR-DISCO.bat" "$OUT/CREAR-DISCO-TODO.bat" "$OUT/LEEME.txt" "$OUT/README-EN.txt" "$OUT/herramientas/crear-disco.ps1" \
+         "$OUT/herramientas/img4dc-LICENSE.txt" "$OUT"/licencias/*; do
   sed -i 's/\r$//; s/$/\r/' "$f"
 done
 (cd "$HERE/build-kit" && rm -f wsdc-kit.zip && python3 -I -c "import shutil; shutil.make_archive('wsdc-kit', 'zip', '.', 'wsdc-kit')")
