@@ -45,6 +45,14 @@ DreamSwan es el resultado.
 - Vídeo 240p (320×240) y 480, modo "seguro para TV" para teles de tubo, interfaz en inglés y español.
 - Explorador con nombres de fichero reales y largos, menú de pausa (mantén START, o L+R+START), créditos.
 
+## Capturas
+<p align="center">
+<img src="docs/screenshots/splash.png" alt="Pantalla de arranque de DreamSwan" width="31%">
+<img src="docs/screenshots/makaimura-gameplay.png" alt="Makaimura en DreamSwan" width="31%">
+<img src="docs/screenshots/pause-menu.png" alt="Menú de pausa" width="31%">
+</p>
+<p align="center"><em>Pantalla de arranque · Makaimura funcionando (captura en Flycast) · menú de pausa</em></p>
+
 ## Crear un disco: arrastrar y listo (Windows)
 1. Descarga `DreamSwan-v0.9-kit.zip` de la página de [Releases](../../releases) y descomprímelo.
 2. **Arrastra tus juegos sobre `CREAR-DISCO.bat`**: ficheros `.ws` / `.wsc`, una carpeta o un archivo comprimido (`.zip`, `.7z`, `.rar`).

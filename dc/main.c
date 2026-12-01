@@ -348,6 +348,9 @@ int main(int argc, char **argv) {
     { extern void bench_main(void); bench_main(); for (;;) thd_sleep(1000); }
 #endif
     ui_settings_load();            /* opciones guardadas en la VMU (si el usuario las guardo) */
+#ifdef WSDC_SHOTPAUSE
+    g_set.vmu_save = VMU_NEVER;    /* capturas automaticas: que no pregunte por la VMU */
+#endif
 #ifdef WSDC_TESTSET
     g_set.lang = 1; g_set.view = WSDC_TESTSET;   /* pruebas: espanol y un modo de pantalla concreto */
 #endif

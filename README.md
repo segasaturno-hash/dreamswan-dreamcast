@@ -44,6 +44,14 @@ growing until it became a full WonderSwan / WonderSwan Color emulator that runs 
 - 240p (320×240) and 480 video, a "TV safe" mode for CRT televisions, English and Spanish interface.
 - File browser with long real file names, pause menu (hold START, or L+R+START), credits.
 
+## Screenshots
+<p align="center">
+<img src="docs/screenshots/splash.png" alt="DreamSwan start-up screen" width="31%">
+<img src="docs/screenshots/makaimura-gameplay.png" alt="Makaimura running on DreamSwan" width="31%">
+<img src="docs/screenshots/pause-menu.png" alt="Pause menu" width="31%">
+</p>
+<p align="center"><em>Start-up screen · Makaimura running (captured in Flycast) · pause menu</em></p>
+
 ## Make a disc: drag and drop (Windows)
 1. Download `DreamSwan-v0.9-kit.zip` from the [Releases](../../releases) page and unzip it.
 2. **Drag your games onto `CREAR-DISCO.bat`** — `.ws` / `.wsc` files, a folder, or a compressed file (`.zip`, `.7z`, `.rar`).
