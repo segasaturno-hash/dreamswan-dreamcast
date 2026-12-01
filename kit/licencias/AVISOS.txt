@@ -2,7 +2,7 @@ DreamSwan - third-party notices / avisos de terceros
 ====================================================
 
 DreamSwan itself (the emulator in dreamcast\1ST_READ*.BIN) is original code. Source code:
-https://github.com/segasaturno-hash/wonderswan-dreamcast  (DreamSwan Free Non-Commercial Licence: DreamSwan-LICENSE.txt - free, not for sale)
+https://github.com/segasaturno-hash/dreamswan  (DreamSwan Free Non-Commercial Licence: DreamSwan-LICENSE.txt - free, not for sale)
 
 It is built with:
   - KallistiOS (KOS) - the Dreamcast homebrew operating system / libraries. Licence: KallistiOS-LICENSE.txt

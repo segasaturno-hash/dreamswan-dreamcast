@@ -40,6 +40,10 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-12-01 (16): repo renombrado a DreamSwan
+- El repositorio de GitHub se llama ahora segasaturno-hash/dreamswan (antes wonderswan-dreamcast; GitHub redirige lo antiguo).
+  Release v0.9.0 (pre-release) con DreamSwan-v0.9-kit.zip. Remoto local: git@github-wsdc:segasaturno-hash/dreamswan.git.
+
 ## 2026-12-01 (15): kit sin filtros, README definitivo, credito completo
 - El kit ya NO filtra nada (el usuario no quiere invitar a romsets): todo lo que se arrastra entra en el disco. Quitados el filtro
   de duplicados/volcados/traducciones, la tabla de SHA1 y CREAR-DISCO-TODO.bat. Sigue partiendo en varios discos si no cabe:
