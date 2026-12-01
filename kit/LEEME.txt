@@ -12,6 +12,14 @@ COMO SE USA
    - GDI\         : copia esta carpeta a tu GDEMU, o abre disc.gdi en Flycast.
 3. Con una sola ROM el disco arranca el juego directamente. Con varias sale un explorador.
 
+NOMBRES DE LAS ROMS
+  En el disco se guardan con su nombre REAL (Rock Ridge, que lee la Dreamcast): largos
+  (hasta unos 180 caracteres), con mayusculas y minusculas, espacios, parentesis, corchetes,
+  acentos, ene, "&"... tal como los tengas en el PC. Lo que no sale en pantalla son los
+  caracteres fuera de Latin-1 (japones, chino...): se ven como "?", pero la ROM abre igual.
+  En el explorador los nombres de mas de 44 caracteres se desplazan solos en la fila elegida.
+  (Cada nombre lleva ademas uno corto en mayusculas para lectores antiguos.)
+
 No se incluye ninguna ROM: usa tus propias copias. El programa comprueba el SHA1
 de cada ROM y te avisa si no es la version probada, si es un volcado defectuoso
 ([b1], [b2]...) o si lleva trainer ([t1], [t2]...).

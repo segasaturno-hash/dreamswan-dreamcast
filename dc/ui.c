@@ -91,13 +91,13 @@ void ui_wait_release(const ws_t *bg) {
 /* ------------------------------------------------------------------ explorador */
 
 #define MAXE 512
-typedef struct { char name[200]; uint8_t dir; } entry_t;
+typedef struct { char name[256]; uint8_t dir; } entry_t;     /* nombre en UTF-8 (Rock Ridge hasta ~180 bytes, FAT hasta 255) */
 static entry_t g_ent[MAXE];
 static int g_nent;
-static char g_cwd[256] = "";             /* "" = lista de unidades */
+static char g_cwd[320] = "";             /* "" = lista de unidades */
 
 static int is_rom(const char *n) {
-    char tmp[200];
+    char tmp[256];
     strncpy(tmp, n, sizeof tmp - 1); tmp[sizeof tmp - 1] = 0;
     char *semi = strchr(tmp, ';');       /* ISO9660 sin extensiones: "JUEGO.WS;1" */
     if (semi) *semi = 0;
@@ -149,12 +149,23 @@ static void go_up(void) {
     else *s = 0;
 }
 
-/* Recorta por la derecha a max caracteres (UTF-8 basta con bytes: los nombres de ROM suelen ser ASCII). */
+/* Texto UTF-8: se cuenta y se corta por caracteres, nunca por bytes (los nombres pueden llevar acentos, etc.). */
+static int u8len(const char *s) { int n = 0; for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++; return n; }
+static const char *u8skip(const char *s, int n) {
+    while (n > 0 && *s) { s++; while (((unsigned char)*s & 0xC0) == 0x80) s++; n--; }
+    return s;
+}
+static void u8copy(char *dst, const char *s, int n) {
+    while (n > 0 && *s) { *dst++ = *s++; while (((unsigned char)*s & 0xC0) == 0x80) *dst++ = *s++; n--; }
+    *dst = 0;
+}
+
+/* Recorta a max caracteres con "..." (por la derecha, o por la izquierda si from_left). dst: al menos 4 * max + 4 bytes. */
 static void fit(char *dst, const char *src, int max, int from_left) {
-    int n = (int)strlen(src);
+    int n = u8len(src);
     if (n <= max) { strcpy(dst, src); return; }
-    if (from_left) { strcpy(dst, "..."); strcat(dst, src + n - (max - 3)); }
-    else { memcpy(dst, src, max - 3); strcpy(dst + max - 3, "..."); }
+    if (from_left) { strcpy(dst, "..."); strcat(dst, u8skip(src, n - (max - 3))); }
+    else { u8copy(dst, src, max - 3); strcat(dst, "..."); }
 }
 
 /* Primera vez: empezar en la unidad que tenga ROMs (disco, si no el romdisk). */
@@ -174,7 +185,7 @@ int ui_single_rom(char *path, size_t n) {
     if (!d) return 0;
     struct dirent *de;
     int roms = 0, dirs = 0;
-    char name[200] = "";
+    char name[256] = "";
     while ((de = readdir(d))) {
         if (de->d_name[0] == '.') continue;
         if (de->d_type == DT_DIR) { dirs++; continue; }
@@ -193,7 +204,8 @@ int ui_browser(char *path, size_t n, const ws_t *bg) {
     if (sel >= g_nent) sel = 0;
     const int rows = 12, rowh = 26, ly = 104;
     pad_t p;
-    char line[64], err[96] = "";
+    char line[200], err[96] = "";
+    int tick = 0, last_sel = -1;                       /* para desplazar el nombre largo de la fila elegida */
     for (;;) {
         input_read(&p);
         int k = input_nav(&p);
@@ -223,6 +235,8 @@ int ui_browser(char *path, size_t n, const ws_t *bg) {
         if (sel < top) top = sel;
         if (sel >= top + rows) top = sel - rows + 1;
 
+        if (sel != last_sel) { tick = 0; last_sel = sel; }
+        tick++;
         frame_open(bg);
         osd_text(48, 30, C_TITLE, TR("DreamSwan - WonderSwan for Dreamcast", "DreamSwan - WonderSwan para Dreamcast"));
         fit(line, g_cwd[0] ? g_cwd : TR("Drives", "Unidades"), 44, 1);
@@ -234,9 +248,15 @@ int ui_browser(char *path, size_t n, const ws_t *bg) {
             const entry_t *e = &g_ent[top + i];
             float y = ly + i * rowh;
             if (top + i == sel) osd_rect(40, y - 1, 600, y + rowh - 1, C_SEL);
-            char nm[210];
+            char nm[270];
             snprintf(nm, sizeof nm, "%s%s", e->name, e->dir && strcmp(e->name, "..") && g_cwd[0] ? "/" : "");
-            fit(line, nm, 44, 0);
+            int nc = u8len(nm);
+            if (top + i == sel && nc > 44) {              /* nombre largo en la fila elegida: se desplaza, con pausa en los extremos */
+                int span = nc - 44, o = (tick / 6) % (span + 41) - 20;     /* 20 pasos parado al principio y al final */
+                if (o < 0) o = 0;
+                if (o > span) o = span;
+                u8copy(line, u8skip(nm, o), 44);
+            } else fit(line, nm, 44, 0);
             osd_text(56, y + 1, e->dir ? C_DIR : C_TEXT, line);
         }
         if (g_nent > rows) {                          /* barra de desplazamiento */
@@ -289,7 +309,7 @@ int ui_ask(const char *title, const char *msg, const char *msg2, const ws_t *bg)
 }
 
 void ui_loading(const char *name, int permil) {
-    char line[64];
+    char line[160];
     frame_open(NULL);
     box(80, 170, 560, 300);
     osd_text_c(320, 186, C_TITLE, TR("Loading", "Cargando"));

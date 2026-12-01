@@ -138,8 +138,9 @@ static int start_core(const char *nm, const uint8_t *id, size_t id_len, long n) 
     {   /* titulo = nombre sin etiquetas */
         char title[64];
         snprintf(title, sizeof title, "%s", nm);
-        char *cut = strpbrk(title, "([.");
+        char *cut = strpbrk(title, "([");                 /* "(J) [!]..." fuera */
         if (cut) *cut = 0;
+        else { char *dot = strrchr(title, '.'); if (dot && (!strcasecmp(dot, ".ws") || !strcasecmp(dot, ".wsc"))) *dot = 0; }   /* sin etiquetas: quitar solo la extension (hay nombres con "Mr. ...") */
         for (int i = (int)strlen(title) - 1; i >= 0 && title[i] == ' '; i--) title[i] = 0;
         save_attach(g_ws, id, id_len, title);
         save_load();
@@ -425,7 +426,7 @@ int main(int argc, char **argv) {
         for (;;) thd_sleep(1000);
     }
 #endif
-    char path[256];
+    char path[400];                /* /cd/ + nombre largo (Rock Ridge hasta ~180 bytes, FAT hasta 255) */
     int first = 1;
     for (;;) {
         int single = first && ui_single_rom(path, sizeof path);

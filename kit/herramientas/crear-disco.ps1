@@ -88,6 +88,7 @@ $primera = $lista[0]
 if ($lista.Count -eq 1) {
     $base = [IO.Path]::GetFileNameWithoutExtension($primera)
     $titulo = ($base -replace '\s*[\(\[].*$', '')
+    if ($base.Length -gt 60) { $base = $base.Substring(0, 60).TrimEnd() }    # carpeta y .cdi: rutas cortas (cdi4dc.exe no admite rutas de mas de 260)
 } else {
     $base = "WonderSwan"
     $titulo = "WONDERSWAN"
@@ -116,10 +117,32 @@ public static class WsIso {
     }
     static void B16(byte[] b, int o, ushort v) { b[o] = (byte)v; b[o+1] = (byte)(v >> 8); b[o+2] = (byte)(v >> 8); b[o+3] = (byte)v; }
     static void Txt(byte[] b, int o, int n, string s) { for (int i = 0; i < n; i++) b[o+i] = (byte)(i < s.Length ? s[i] : ' '); }
-    static byte[] Rec(byte[] name, int lba, uint size, bool dir) {
+    /* Nombres reales de los ficheros (nombre ISO en mayusculas -> nombre original). Se guardan con Rock Ridge (entrada NM),
+       que la Dreamcast (KallistiOS) lee: nombres largos, con minusculas, espacios, acentos y simbolos. El nombre ISO corto
+       sigue ahi como respaldo. */
+    public static Dictionary<string, string> Rr = new Dictionary<string, string>();
+    static byte[] Nm(string real, int nameLen) {
+        int head = 33 + nameLen; if ((head & 1) == 1) head++;
+        int max = 254 - head - 5; if (max > 250) max = 250;          /* el registro entero cabe en 255 bytes */
+        byte[] b = Encoding.UTF8.GetBytes(real);
+        if (b.Length > max) {
+            string ext = Path.GetExtension(real);
+            string stem = real.Substring(0, real.Length - ext.Length);
+            while (stem.Length > 1 && Encoding.UTF8.GetByteCount(stem + ext) > max) stem = stem.Substring(0, stem.Length - 1);
+            b = Encoding.UTF8.GetBytes(stem + ext);
+        }
+        byte[] e = new byte[5 + b.Length];
+        e[0] = (byte)'N'; e[1] = (byte)'M'; e[2] = (byte)e.Length; e[3] = 1; e[4] = 0;
+        Array.Copy(b, 0, e, 5, b.Length);
+        return e;
+    }
+    static byte[] Rec(byte[] name, int lba, uint size, bool dir) { return Rec(name, lba, size, dir, null); }
+    static byte[] Rec(byte[] name, int lba, uint size, bool dir, byte[] su) {
         int len = 33 + name.Length; if ((len & 1) == 1) len++;
-        byte[] r = new byte[len];
-        r[0] = (byte)len;
+        int total = len + (su == null ? 0 : su.Length); if ((total & 1) == 1) total++;
+        byte[] r = new byte[total];
+        if (su != null) Array.Copy(su, 0, r, len, su.Length);
+        r[0] = (byte)total;
         B32(r, 2, (uint)lba); B32(r, 10, size);
         DateTime d = DateTime.Now;
         r[18] = (byte)(d.Year - 1900); r[19] = (byte)d.Month; r[20] = (byte)d.Day; r[21] = (byte)d.Hour; r[22] = (byte)d.Minute; r[23] = (byte)d.Second;
@@ -132,11 +155,16 @@ public static class WsIso {
     static byte[] N(string s) { return Encoding.ASCII.GetBytes(s); }
     static List<byte[]> DirRecs(WsIsoDir d) {
         var l = new List<byte[]>();
-        l.Add(Rec(new byte[] { 0 }, Base + d.Lba, (uint)(d.Sectors * S), true));
+        byte[] sp = d.Parent == null ? new byte[] { (byte)'S', (byte)'P', 7, 1, 0xBE, 0xEF, 0 } : null;   /* SUSP: marca Rock Ridge en la raiz */
+        l.Add(Rec(new byte[] { 0 }, Base + d.Lba, (uint)(d.Sectors * S), true, sp));
         WsIsoDir p = d.Parent ?? d;
         l.Add(Rec(new byte[] { 1 }, Base + p.Lba, (uint)(p.Sectors * S), true));
         foreach (var c in d.Dirs) l.Add(Rec(N(c.Name), Base + c.Lba, (uint)(c.Sectors * S), true));
-        foreach (var f in d.Files) l.Add(Rec(N(f.Name + ";1"), Base + f.Lba, (uint)f.Size, false));
+        foreach (var f in d.Files) {
+            byte[] n = N(f.Name + ";1");
+            string real;
+            l.Add(Rec(n, Base + f.Lba, (uint)f.Size, false, Rr.TryGetValue(f.Name, out real) ? Nm(real, n.Length) : null));
+        }
         return l;
     }
     static int SectorsFor(List<byte[]> recs) {
@@ -249,7 +277,12 @@ function Ficheros([string]$primero) {
     $d = New-Object 'System.Collections.Generic.Dictionary[string,string]'
     $usados = New-Object 'System.Collections.Generic.HashSet[string]'
     [void]$usados.Add("1ST_READ.BIN")
-    foreach ($f in $lista) { $d[(NombreIso $f $usados)] = $f }
+    [WsIso]::Rr.Clear()
+    foreach ($f in $lista) {
+        $iso = NombreIso $f $usados
+        $d[$iso] = $f
+        [WsIso]::Rr[$iso.ToUpperInvariant()] = [IO.Path]::GetFileName($f)     # nombre real (Rock Ridge): largo, con espacios y acentos
+    }
     $d["1ST_READ.BIN"] = $primero
     return , $d                          # la coma evita que PowerShell lo convierta en una lista de pares
 }
