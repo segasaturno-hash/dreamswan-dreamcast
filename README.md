@@ -37,7 +37,7 @@ growing until it became a full WonderSwan / WonderSwan Color emulator that runs 
 | Graphics | the Dreamcast's **PowerVR** draws every frame as tile/sprite quads from a paletted atlas in video memory; a software renderer is only a fallback for effects the PVR cannot express (a test compares both, pixel by pixel) |
 | Sound | the **AICA** sound chip at 24 kHz with dynamic rate control |
 | Controllers / saves | Maple bus: controller, **VMU** (game saves and save states, only if you agree) |
-| Big games | games up to 16 MB are streamed from the disc in 64 KB pieces |
+| Big games | **paged ROM**: games up to 16 MB are read from the disc in parts (64 KB blocks) |
 | Windows kit | PowerShell + the `tar.exe` that ships with Windows (to open compressed files) + `img4dc` (to write the CDI) |
 | Libraries | KallistiOS, zlib, newlib |
 
@@ -69,14 +69,14 @@ translations. Each one was run on PC with scripted input for at least a minute, 
 changing, sound is produced, no unimplemented CPU instruction is hit, and that the Dreamcast renderer matches the software
 one (0 pixels of difference). Many were also checked by eye from captured frames, and several were run in Flycast.
 
-**What this does *not* mean.** I did not play every game to the end. "Works" means it starts, shows its menus, runs and
+**Note:** I did not play every game to the end. "Works" means it starts, shows its menus, runs and
 reacts; a bug deep inside a game can still exist. Please report anything you find.
 
 **Known issues and limits**
 - **Speed:** the CPU is interpreted. Most games run at full speed in Flycast, but some heavy ones may be tight on a real
   Dreamcast (candidates: Clock Tower, Crazy Climber, Gekitou Crash Gear Turbo, Mingle Magnet, SD Gundam Eiyuuden).
   A recompiler (V30MZ → SH-4) is the planned fix.
-- **The biggest game (16 MB, Beat Mania)** is streamed from the disc and runs at about 88–100 % speed in the songs.
+- **The biggest game (16 MB, Beat Mania)** is a paged ROM: it is read from the disc in parts, and runs at about 88–100 % speed in the songs.
 - **Not emulated:** Hyper Voice (an extra sound mode of the Color model), the DMA "hold" mode, writing the cartridge clock,
   link cable and modem (the serial port behaves as "nothing connected": no multi-console play, no Mobile Wonder Gate).
 - **Real hardware:** not yet verified; timing and the CD-R read speed may differ from Flycast.

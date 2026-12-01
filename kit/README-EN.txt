@@ -83,7 +83,7 @@ LIMITATIONS
   Mostly tested on Flycast; on a real console busy scenes may run tighter. Games bigger than
   8 MB (the largest WonderSwan games, 16 MB) do not fit in the Dreamcast's 16 MB of RAM: the
   emulator keeps 7 MB in memory and reads the rest from the disc in parts as the game asks
-  for them. They work, but they are demanding and may run a bit slow.
+  for them (paged ROM). They work, but they are demanding and may run a bit slow.
 
 LEGAL NOTICE
   DreamSwan is free, GRATIS and NOT FOR SALE: it is a hobby project made for fun. If anyone

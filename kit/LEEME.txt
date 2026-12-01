@@ -92,8 +92,8 @@ LIMITACIONES
   Probado sobre todo en Flycast; en consola real puede ir mas justo en las zonas con mas
   carga. Los juegos de mas de 8 MB (los mas grandes de WonderSwan, 16 MB) no caben enteros
   en la memoria de la Dreamcast (16 MB en total): el emulador guarda 7 MB en memoria y lee
-  el resto del disco por partes cuando el juego las pide. Funcionan, pero son muy exigentes
-  y pueden ir algo lentos.
+  el resto del disco por partes cuando el juego las pide (ROM paginada). Funcionan, pero son muy
+  exigentes y pueden ir algo lentos.
 
 AVISO LEGAL
   DreamSwan es libre, GRATUITO y NO SE PUEDE VENDER: es un proyecto aficionado hecho por
