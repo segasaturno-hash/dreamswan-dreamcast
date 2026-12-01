@@ -23,6 +23,11 @@ extern settings_t g_set;
 /* Ajustes en la VMU (fichero WSDC_CFG, 1 bloque): se leen al arrancar y solo se escriben si el usuario lo pide. */
 void ui_settings_load(void);
 
+/* Pantalla de arranque DreamSwan durante ms milisegundos (con fundido; A/B/START la saltan). */
+void ui_splash(int ms);
+/* Creditos. bg = juego en pausa para el fondo (o NULL). */
+void ui_credits(const ws_t *bg);
+
 /* Cambia el modo de video (reinicia la PVR y la fuente). */
 void ui_set_video(int lowres);
 

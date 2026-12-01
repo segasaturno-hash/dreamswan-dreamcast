@@ -1,5 +1,7 @@
-wsdc - emulador de WonderSwan / WonderSwan Color para Dreamcast
-===============================================================
+DreamSwan - emulador de WonderSwan / WonderSwan Color para Dreamcast
+====================================================================
+Al arrancar muestra 3 segundos la pantalla de DreamSwan (A/B/START la saltan). Los creditos
+estan en el menu de pausa ("Creditos") y en el explorador de ROMs (boton Y).
 
 COMO SE USA
 1. Arrastra tu ROM de WonderSwan (.ws o .wsc) encima de CREAR-DISCO.bat
@@ -87,7 +89,7 @@ LIMITACIONES
   canciones va al 88-100 % de velocidad, con algun corte de sonido.
 
 CREDITOS Y LICENCIAS
-  wsdc: Alfonso "Ryo Suzuki" (SEGASaturno), con ayuda de Claude como asistente de
+  DreamSwan: Alfon "Ryo Suzuki" (www.segasaturno.com), con ayuda de Claude como asistente de
   programacion. Nucleo de emulacion propio, escrito desde cero con la documentacion
   publica de WSdev. Hecho con KallistiOS.
   herramientas\cdi4dc.exe: img4dc de SiZiOUS / Kazade, licencia GNU GPL v3

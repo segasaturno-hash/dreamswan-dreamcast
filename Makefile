@@ -1,6 +1,6 @@
 # wsdc - Makefile para KallistiOS (requiere entorno KOS activo: source environ.sh)
 TARGET = wsdc.elf
-OBJS = dc/main.o dc/gpu.o dc/osd.o dc/audio.o dc/input.o dc/ui.o dc/save.o dc/state.o dc/vmufile.o dc/cdrom_hd.o dc/bench.o core/ws.o
+OBJS = dc/main.o dc/gpu.o dc/osd.o dc/splash.o dc/splash_img.o dc/audio.o dc/input.o dc/ui.o dc/save.o dc/state.o dc/vmufile.o dc/cdrom_hd.o dc/bench.o core/ws.o
 ZLIB_INC = $(KOS_BASE)/../kos-ports/zlib/inst/include
 
 # -fbuiltin: KOS compila con -fno-builtin y entonces cada memcpy/memcmp pequeno es una llamada

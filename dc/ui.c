@@ -8,6 +8,7 @@
 #include "ui.h"
 #include "gpu.h"
 #include "osd.h"
+#include "splash.h"
 #include "input.h"
 #include "audio.h"
 #include "state.h"
@@ -200,6 +201,7 @@ int ui_browser(char *path, size_t n, const ws_t *bg) {
         if (k & K_DOWN) sel = sel < g_nent - 1 ? sel + 1 : 0;
         if (k & K_LEFT) { sel -= rows; if (sel < 0) sel = 0; }
         if (k & K_RIGHT) { sel += rows; if (sel > g_nent - 1) sel = g_nent - 1; }
+        if (k & K_Y) { ui_credits(bg); continue; }
         if (k & K_B) {
             if (!g_cwd[0]) { if (bg) return 0; }
             else { go_up(); scan(); sel = 0; top = 0; err[0] = 0; }
@@ -222,7 +224,7 @@ int ui_browser(char *path, size_t n, const ws_t *bg) {
         if (sel >= top + rows) top = sel - rows + 1;
 
         frame_open(bg);
-        osd_text(48, 30, C_TITLE, TR("wsdc - WonderSwan for Dreamcast", "wsdc - WonderSwan para Dreamcast"));
+        osd_text(48, 30, C_TITLE, TR("DreamSwan - WonderSwan for Dreamcast", "DreamSwan - WonderSwan para Dreamcast"));
         fit(line, g_cwd[0] ? g_cwd : TR("Drives", "Unidades"), 44, 1);
         osd_text(48, 64, C_GREY, line);
         if (g_nent <= (g_cwd[0] ? 1 : 0))
@@ -243,8 +245,8 @@ int ui_browser(char *path, size_t n, const ws_t *bg) {
             osd_rect(604, by, 608, by + bh, 0xC0FFFFFF);
         }
         if (err[0]) osd_text(48, 420, C_ERR, err);
-        osd_text(48, 428, C_GREY, bg ? TR("A: open   B: back", "A: abrir   B: volver")
-                                     : TR("A: open   B: up   left/right: page", "A: abrir   B: subir   izq./der.: pagina"));
+        osd_text(48, 428, C_GREY, bg ? TR("A: open   B: back   Y: credits", "A: abrir   B: volver   Y: créditos")
+                                     : TR("A: open   B: up   left/right: page   Y: credits", "A: abrir   B: subir   izq./der.: página   Y: créditos"));
         frame_close();
     }
 }
@@ -296,6 +298,47 @@ void ui_loading(const char *name, int permil) {
     osd_rect(120, 258, 520, 274, 0xFF303848);
     osd_rect(120, 258, 120 + 400.0f * permil / 1000, 274, C_TITLE);
     frame_close();
+}
+
+/* ------------------------------------------------------------------ arranque y creditos */
+
+void ui_splash(int ms) {
+    pad_t p;
+    splash_load();
+    uint64_t t0 = timer_ms_gettime64();
+    for (;;) {
+        int t = (int)(timer_ms_gettime64() - t0);
+        input_read(&p);
+        int k = input_nav(&p);
+        if (t >= ms || (t > 400 && (k & (K_A | K_B | K_START)))) break;
+        float a = t < 500 ? t / 500.0f : t > ms - 500 ? (ms - t) / 500.0f : 1.0f;     /* fundido de entrada y de salida */
+        frame_open(NULL);
+        splash_draw(a);
+        osd_frame();
+        frame_close();
+    }
+    splash_free();
+    ui_wait_release(NULL);
+}
+
+void ui_credits(const ws_t *bg) {
+    pad_t p;
+    ui_wait_release(bg);
+    for (;;) {
+        input_read(&p);
+        if (input_nav(&p) & (K_A | K_B | K_START)) break;
+        frame_open(bg);
+        box(60, 90, 580, 390);
+        osd_text_c(320, 106, C_TITLE, TR("Credits", "Créditos"));
+        osd_text_c(320, 156, C_TEXT, "DreamSwan");
+        osd_text_c(320, 188, C_GREY, TR("WonderSwan / WonderSwan Color emulator", "Emulador de WonderSwan / WonderSwan Color"));
+        osd_text_c(320, 212, C_GREY, TR("for Sega Dreamcast", "para Sega Dreamcast"));
+        osd_text_c(320, 274, C_DIR, TR("Author: Alfon \"Ryo Suzuki\"", "Autor: Alfon \"Ryo Suzuki\""));
+        osd_text_c(320, 306, C_TEXT, "www.segasaturno.com");
+        osd_text_c(320, 356, C_GREY, TR("Press A", "Pulsa A"));
+        frame_close();
+    }
+    ui_wait_release(bg);
 }
 
 /* ------------------------------------------------------------------ menu de pausa */
@@ -402,7 +445,7 @@ static void ui_options(const ws_t *ws, int vertical) {
 }
 
 int ui_pause(const ws_t *ws, int vertical) {
-    enum { I_CONT, I_SSAVE, I_SLOAD, I_GSAVE, I_OPT, I_RESET, I_ROM, I_EXIT, I_N };
+    enum { I_CONT, I_SSAVE, I_SLOAD, I_GSAVE, I_OPT, I_RESET, I_ROM, I_CREDITS, I_EXIT, I_N };
     static int sel;                          /* se recuerda: guardar/cargar seguidos sin bajar cada vez */
     int confirm = 0;                         /* 1 = la proxima A sobrescribe la ranura ocupada */
     pad_t p;
@@ -428,6 +471,7 @@ int ui_pause(const ws_t *ws, int vertical) {
             if (sel == I_OPT) { ui_options(ws, vertical); continue; }
             if (sel == I_RESET) { ui_wait_release(ws); return PM_RESET; }
             if (sel == I_ROM) { ui_wait_release(ws); return PM_BROWSER; }
+            if (sel == I_CREDITS) { ui_credits(ws); continue; }
             if (sel == I_EXIT) return PM_EXIT;
         }
         if (k & K_B) break;
@@ -435,7 +479,7 @@ int ui_pause(const ws_t *ws, int vertical) {
         const char *label[I_N] = { TR("Continue", "Continuar"), TR("Save state", "Guardar estado"), TR("Load state", "Cargar estado"),
                                    TR("Copy game save to VMU", "Copiar partida a la VMU"), TR("Options", "Opciones"),
                                    TR("Reset game", "Reiniciar juego"), TR("Load another ROM", "Cargar otra ROM"),
-                                   TR("Exit to console menu", "Salir al menú de la consola") };
+                                   TR("Credits", "Créditos"), TR("Exit to console menu", "Salir al menú de la consola") };
         frame_open(ws);
         box(110, 52, 530, 456);
         osd_text_c(320, 62, C_TITLE, TR("Pause", "Pausa"));
@@ -453,7 +497,7 @@ int ui_pause(const ws_t *ws, int vertical) {
             char info[80];
             if (confirm) snprintf(info, sizeof info, TR("Slot %d in use: A again to overwrite", "Ranura %d ocupada: A otra vez para sobrescribir"), ui_state_slot + 1);
             else state_desc(ui_state_slot, info, sizeof info);
-            osd_text_c(320, 362, confirm ? C_ERR : C_DIR, info);
+            osd_text_c(320, 388, confirm ? C_ERR : C_DIR, info);
         }
         osd_text_c(320, 422, C_GREY, TR("A: select   left/right: slot   B: back", "A: elegir   izq./der.: ranura   B: volver"));
         frame_close();

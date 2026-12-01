@@ -355,6 +355,10 @@ int main(int argc, char **argv) {
     osd_init();
     if (g_set.lowres) { g_set.lowres = 0; ui_set_video(1); }   /* KOS arranca en 640x480: pasar a 240p */
     audio_init();
+    ui_splash(3000);               /* pantalla de arranque DreamSwan, 3 s (A/B/START la saltan) */
+#ifdef WSDC_CREDITS_SHOT
+    ui_credits(NULL);              /* prueba: ensenar los creditos nada mas arrancar */
+#endif
 #ifdef WSDC_SAVETEST
 #ifndef WSDC_SEED
 #define WSDC_SEED 3
