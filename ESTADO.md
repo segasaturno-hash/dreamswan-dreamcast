@@ -41,8 +41,8 @@ instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (d
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
 ## 2026-12-01 (16): repo renombrado a DreamSwan
-- El repositorio de GitHub se llama ahora segasaturno-hash/dreamswan (antes wonderswan-dreamcast; GitHub redirige lo antiguo).
-  Release v0.9.0 (pre-release) con DreamSwan-v0.9-kit.zip. Remoto local: git@github-wsdc:segasaturno-hash/dreamswan.git.
+- El repositorio de GitHub se llama ahora segasaturno-hash/dreamswan-dreamcast (antes wonderswan-dreamcast y brevemente dreamswan; GitHub redirige lo antiguo).
+  Release v0.9.0 (pre-release) con DreamSwan-v0.9-kit.zip. Remoto local: git@github-wsdc:segasaturno-hash/dreamswan-dreamcast.git.
 
 ## 2026-12-01 (15): kit sin filtros, README definitivo, credito completo
 - El kit ya NO filtra nada (el usuario no quiere invitar a romsets): todo lo que se arrastra entra en el disco. Quitados el filtro

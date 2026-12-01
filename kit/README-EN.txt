@@ -96,7 +96,7 @@ CREDITS AND LICENCES
   DreamSwan: Alfonso M. Gonzalez "Ryo Suzuki" (www.segasaturno.com), developed with the help of
   Claude (Anthropic's AI) as a programming assistant. Original emulation core written from scratch from the public WSdev
   documentation. Built with KallistiOS. Source code and licence (folder licencias\):
-  https://github.com/segasaturno-hash/dreamswan
+  https://github.com/segasaturno-hash/dreamswan-dreamcast
   herramientas\cdi4dc.exe: img4dc by SiZiOUS / Kazade, GNU GPL v3 licence
   (licencias\img4dc-LICENSE.txt). Source: https://github.com/Kazade/img4dc
   (compiled for Windows without changes except for a realpath() helper, see
