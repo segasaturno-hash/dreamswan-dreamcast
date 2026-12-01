@@ -1,24 +1,53 @@
-MIT License
+DreamSwan Free Non-Commercial Licence, version 1.0
+==================================================
 
 Copyright (c) 2026 Alfon "Ryo Suzuki" (www.segasaturno.com)
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+DreamSwan is a free hobby project, made for fun and shared for free. You may use it, study it, change it and share it,
+but you may NOT sell it. In plain words:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. YOU MAY (free of charge, for non-commercial purposes): use DreamSwan; copy and share it, in source or compiled form
+   (including the Windows kit); modify it and share your modified versions.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. YOU MAY NOT sell DreamSwan or charge for it or for access to it: no selling it, no paid downloads, no paywalls, no
+   pre-installed or bundled sales (discs, SD cards, consoles, "game packs"), no including it in a paid product or service,
+   no ad-funded distribution. Recovering the plain cost of a physical medium and its postage is allowed, nothing more.
+   If you paid for DreamSwan, you were cheated: ask for your money back.
 
-Third-party components (KallistiOS, zlib, img4dc) keep their own licences; see kit/licencias/.
-The splash image (assets/dreamswan.webp) is not covered by this licence.
+3. CREDIT. Keep this licence and the author's credit ("DreamSwan by Alfon 'Ryo Suzuki', www.segasaturno.com") in every copy
+   and in every modified version, and say clearly that a version has been modified.
+
+4. SHARE ALIKE. If you share a modified version, it must come with its source code and under this same licence.
+
+5. NO GAMES. DreamSwan contains no games and no game data. You are responsible for only using copies of games you have
+   the right to use (for example, dumps of cartridges you own) and for obeying the laws of your country. The author does
+   not offer, host or link to any game.
+
+6. THIRD-PARTY PARTS. KallistiOS, zlib, newlib, img4dc and anything else that comes with or is used by DreamSwan keep their
+   own licences (see kit/licencias/). This licence only covers the DreamSwan code and documentation written by the author.
+   The start-up picture (assets/dreamswan.webp) is free to share with DreamSwan.
+
+7. NO AFFILIATION. DreamSwan is an independent fan project. WonderSwan, WonderSwan Color, SwanCrystal, Bandai, Sega,
+   Dreamcast and every other name are trademarks of their owners and are used only to say what the program works with.
+
+8. NO WARRANTY. DreamSwan is provided "as is", without warranty of any kind, express or implied. The author is not liable for
+   any damage or loss (to discs, consoles, memory cards, data or anything else) arising from using it.
+
+9. If you break these terms, your permission to use and share DreamSwan ends until you stop doing so.
+
+This licence forbids commercial use, so it is "free (gratis) and source-available", not "open source" in the strict sense
+of the Open Source Initiative. It is a plain-language licence written for this project and has not been reviewed by a
+lawyer.
+
+---------------------------------------------------------------------------------------------------------------------
+
+Licencia gratuita no comercial de DreamSwan, version 1.0 (resumen en espanol; el texto en ingles es el que vale)
+
+DreamSwan es un proyecto aficionado, gratuito y hecho por diversion. Puedes usarlo, estudiarlo, modificarlo y compartirlo,
+pero NO venderlo: ni vender el programa, ni cobrar por descargarlo o por acceder a el, ni incluirlo en productos de pago
+(discos, tarjetas SD, consolas, "packs de juegos") ni distribuirlo con publicidad. Solo se admite cubrir el coste del soporte
+fisico y el envio. Hay que mantener la licencia y el credito del autor, indicar si una version esta modificada, y compartir
+las versiones modificadas con su codigo fuente y esta misma licencia. No incluye ningun juego: usa solo copias que tengas
+derecho a usar. Las partes de terceros (KallistiOS, zlib, newlib, img4dc...) conservan sus licencias. Es un proyecto
+independiente, sin relacion con Bandai, Sega ni otros titulares de marcas. Se ofrece "tal cual", sin garantia, y el autor no
+responde de danos de ningun tipo.

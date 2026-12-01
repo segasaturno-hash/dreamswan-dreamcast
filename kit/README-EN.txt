@@ -88,6 +88,13 @@ LIMITATIONS
   emulator keeps 7 MB in memory and reads the rest from the disc in parts as the game asks
   for them. They work, but they are demanding and may run a bit slow.
 
+LEGAL NOTICE
+  DreamSwan is free, GRATIS and NOT FOR SALE: it is a hobby project made for fun. If anyone
+  charged you for it, you were cheated. You may use, modify and share it for free (licence:
+  licencias\DreamSwan-LICENSE.txt). It contains and offers no games: use only copies you have
+  the right to use. Not affiliated with Bandai, Sega or any other trademark owner. Provided
+  "as is", without warranty.
+
 CREDITS AND LICENCES
   DreamSwan: Alfon "Ryo Suzuki" (www.segasaturno.com), with help from Claude as programming
   assistant. Original emulation core written from scratch from the public WSdev

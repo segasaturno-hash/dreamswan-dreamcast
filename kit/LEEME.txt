@@ -98,6 +98,13 @@ LIMITACIONES
   el resto del disco por partes cuando el juego las pide. Funcionan, pero son muy exigentes
   y pueden ir algo lentos.
 
+AVISO LEGAL
+  DreamSwan es libre, GRATUITO y NO SE PUEDE VENDER: es un proyecto aficionado hecho por
+  diversion. Si alguien te ha cobrado por el, te han enganado. Puedes usarlo, modificarlo y
+  compartirlo gratis (licencia: licencias\DreamSwan-LICENSE.txt). No incluye ni ofrece ningun
+  juego: usa solo copias que tengas derecho a usar. Sin relacion con Bandai, Sega ni otros
+  titulares de marcas. Se ofrece "tal cual", sin garantia.
+
 CREDITOS Y LICENCIAS
   DreamSwan: Alfon "Ryo Suzuki" (www.segasaturno.com), con ayuda de Claude como asistente de
   programacion. Nucleo de emulacion propio, escrito desde cero con la documentacion

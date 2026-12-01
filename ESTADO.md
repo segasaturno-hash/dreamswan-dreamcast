@@ -49,9 +49,9 @@ sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado
   Windows; 7-Zip/WinRAR solo si ya estan instalados). Carpeta/comprimido = una buena copia de cada juego + mejor traduccion
   (CREAR-DISCO-TODO.bat = todo). Varios discos si no cabe: CD-R 670 MB de datos (la sesion 2 empieza en el sector 11702), GDI 950 MB.
   Probado con el GoodWSx 7z: 375 ROMs -> 213 (= la lista a mano), 1 CDI de 673 MB; modo TODO -> 2 CDI + 1 GDI.
-- LICENSE (MIT, por defecto: cambiable), kit/licencias (KOS, zlib, img4dc, AVISOS), README.md y kit/README-EN.txt. La imagen de
+- LICENSE (licencia propia gratuita NO comercial: no se puede vender; no es MIT), kit/licencias (KOS, zlib, img4dc, AVISOS), README.md y kit/README-EN.txt. La imagen de
   arranque no entra en la licencia MIT.
-- Pendiente antes de publicar: decidir la licencia y los derechos de la imagen del splash; subir a GitHub solo cuando lo pida el usuario.
+- La imagen del splash es libre (dicho por el usuario). README.md / README.es.md completos. Pendiente: subir a GitHub solo cuando lo pida el usuario.
 
 ## 2026-12-01 (13): lotes 14 y 15 (23 juegos, ultimos) y dos arreglos
 - Lote 14: Tetsujin 28 Gou .. With You Mitsumete Itai (15). Lote 15: Wizardry .. XI Little (8). Todos bien; PVR = software.
