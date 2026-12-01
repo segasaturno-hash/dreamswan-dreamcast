@@ -7,6 +7,7 @@ https://github.com/segasaturno-hash/wonderswan-dreamcast  (licence: DreamSwan-LI
 It is built with:
   - KallistiOS (KOS) - the Dreamcast homebrew operating system / libraries. Licence: KallistiOS-LICENSE.txt
   - zlib - compression of save data and save states. Licence: zlib-LICENSE.txt
+  - newlib - the C library that comes with the KallistiOS toolchain (BSD-style licences, see newlib's own sources).
   - The Dreamcast boot sector (IP.BIN) is generated with KallistiOS' own "makeip" tool.
 
 Included tool:

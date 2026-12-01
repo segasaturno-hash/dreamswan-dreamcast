@@ -37,7 +37,7 @@ cp "$HERE/kit/herramientas/crear-disco.ps1" "$OUT/herramientas/"
 cp "$HERE/kit/CREAR-DISCO.bat" "$HERE/kit/CREAR-DISCO-TODO.bat" "$HERE/kit/LEEME.txt" "$HERE/kit/README-EN.txt" "$OUT/"
 # licencias de lo que lleva el disco (KallistiOS, zlib) y del programa de imagen incluido
 mkdir -p "$OUT/licencias"
-cp "$KOS_BASE/doc/LICENSE.md" "$OUT/licencias/KallistiOS-LICENSE.txt"
+cp "$KOS_BASE/doc/license/LICENSE.KOS" "$OUT/licencias/KallistiOS-LICENSE.txt"
 cp "$HERE/kit/licencias/zlib-LICENSE.txt" "$HERE/kit/licencias/AVISOS.txt" "$OUT/licencias/"
 cp "$IMG4DC/license.txt" "$OUT/licencias/img4dc-LICENSE.txt"
 cp "$HERE/LICENSE" "$OUT/licencias/DreamSwan-LICENSE.txt"
