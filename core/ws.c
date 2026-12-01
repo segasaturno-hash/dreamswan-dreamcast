@@ -80,6 +80,7 @@ struct ws {
     /* SDMA (DMA de sonido): copias de trabajo para poder repetir */
     uint32_t sd_src, sd_len;
     int sd_acc;
+    uint8_t sd_live;              /* 1 = los puertos 4A-4C / 4E-50 devuelven la posicion y lo que queda del DMA, no lo escrito */
     int color;
     int vertical;
 
@@ -335,6 +336,7 @@ static void sdma_start(ws_t *w) {
     w->sd_src = (w->io[0x4A] | (w->io[0x4B] << 8) | ((w->io[0x4C] & 0x0F) << 16)) & 0xFFFFF;
     w->sd_len = (w->io[0x4E] | (w->io[0x4F] << 8) | ((w->io[0x50] & 0x0F) << 16)) & 0xFFFFF;
     w->sd_acc = 0;
+    w->sd_live = 1;
     if (!w->sd_len) w->io[0x52] &= 0x7F;               /* con longitud 0 no se activa */
 }
 
@@ -402,6 +404,14 @@ static uint8_t in8(ws_t *w, uint8_t p) {
     /* Puerto serie (cable link) sin nada conectado, como Mednafen: el bufer de envio siempre libre (bit 2) y nunca llega
      * nada (bit 0 a 0). Final Lap 2000 espera ese bit 2 tras el titulo para mandar un byte; sin el se quedaba en negro. */
     case 0xB3: return (w->io[0xB3] & 0xF0) | 0x04;
+    /* DMA de sonido: origen y longitud se leen en vivo (avanzan y bajan a 0 al terminar). XI Little espera con
+     * IN AX,0x4E hasta ver 0 antes de seguir; con el valor escrito se quedaba en el menu para siempre. */
+    case 0x4A: return w->sd_live ? w->sd_src & 0xFF : w->io[p];
+    case 0x4B: return w->sd_live ? (w->sd_src >> 8) & 0xFF : w->io[p];
+    case 0x4C: return w->sd_live ? (w->sd_src >> 16) & 0x0F : w->io[p];
+    case 0x4E: return w->sd_live ? w->sd_len & 0xFF : w->io[p];
+    case 0x4F: return w->sd_live ? (w->sd_len >> 8) & 0xFF : w->io[p];
+    case 0x50: return w->sd_live ? (w->sd_len >> 16) & 0x0F : w->io[p];
     case 0xC4: return w->ce_rd & 0xFF;
     case 0xC5: return w->ce_rd >> 8;
     case 0xC8: return w->ceep_bytes ? 0x03 : w->io[p];
@@ -433,7 +443,13 @@ void ws_out(ws_t *w, uint8_t p, uint8_t v) {
         if (v & 4) w->vb_cnt = w->io[0xA6] | (w->io[0xA7] << 8);
         return;
     case 0xA4: case 0xA5:
-        w->io[p] = v; w->hb_cnt = w->io[0xA4] | (w->io[0xA5] << 8); return;
+        w->io[p] = v; w->hb_cnt = w->io[0xA4] | (w->io[0xA5] << 8);
+        /* El controlador de voz PCM de Bandai (Tonpusou, Digital Partner, Glocal Hexcite) arranca el temporizador de
+         * HBlank escribiendo solo el periodo (A4/A5 = 1) y nunca toca A2, que el juego dejo a 0 al arrancar. Sin esto la
+         * IRQ 7 no llega, el controlador no acaba la muestra y el juego espera su bandera para siempre (Tonpusou:
+         * "Free"/"Ranking"/"Option" no hacian nada). Se arma con repeticion, como lo dejaria el controlador. */
+        if (p == 0xA5) w->io[0xA2] |= 3;
+        return;
     case 0xA6: case 0xA7:
         w->io[p] = v; w->vb_cnt = w->io[0xA6] | (w->io[0xA7] << 8); return;
     case 0x8E:
@@ -443,6 +459,8 @@ void ws_out(ws_t *w, uint8_t p, uint8_t v) {
     case 0xB6:
         w->irq_status &= ~v; return;
     case 0x48: w->io[p] = v; if (v & 0x80) gdma_run(w); return;
+    case 0x4A: case 0x4B: case 0x4C: case 0x4E: case 0x4F: case 0x50:
+        w->io[p] = v; w->sd_live = 0; return;                /* escribir origen/longitud: se vuelve a leer lo escrito */
     case 0x52: w->io[p] = v; if (v & 0x80) sdma_start(w); return;
     case 0xBE: ie_ctl(w, v); return;
     case 0xC8: ce_ctl(w, v); return;
@@ -2027,7 +2045,7 @@ uint32_t ws_save_counter(const ws_t *w) { return w->save_wr; }
  * RAM, SRAM/EEPROM, DMA, timers, sonido y la copia interna de la tabla de sprites. Al cargar se reconstruye lo derivado
  * (bancos, tiles, paleta, escena). Se guarda entre frames. Formato versionado: otra version no se carga. */
 #define ST_MAGIC 0x56535357u           /* "WSSV" */
-#define ST_VERSION 2             /* 2: + RTC del cartucho */
+#define ST_VERSION 3             /* 2: + RTC del cartucho; 3: + lectura en vivo del DMA de sonido */
 
 typedef struct { uint8_t *p; size_t n, cap; int err; } stw_t;
 static void stw(stw_t *s, const void *d, size_t n) {
@@ -2079,6 +2097,7 @@ static void state_io(ws_t *w, stw_t *o, str_t *in) {
     F32(w->dc_l); F32(w->dc_r); F32(w->dcp_l); F32(w->dcp_r);
     FB(w->spr_lat, sizeof w->spr_lat); F8(w->spr_lat_n[0]); F8(w->spr_lat_n[1]); F8(w->spr_cur);
     F32(w->rtc_frames); F8(w->rtc_idx);
+    F8(w->sd_live);
 #undef F8
 #undef F16
 #undef F32

@@ -40,6 +40,18 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-12-01 (13): lotes 14 y 15 (23 juegos, ultimos) y dos arreglos
+- Lote 14: Tetsujin 28 Gou .. With You Mitsumete Itai (15). Lote 15: Wizardry .. XI Little (8). Todos bien; PVR = software.
+- Voz PCM de Bandai (Tonpusou, Digital Partner, Glocal Hexcite): el controlador arranca la voz escribiendo solo el periodo
+  del temporizador de HBlank (A4/A5 = 1) sin tocar A2 (el juego lo dejo a 0). Sin la IRQ 7 la muestra no acababa y el juego
+  esperaba su bandera ([0400]) para siempre: los menus de Tonpusou no respondian. Escribir A5 arma el temporizador con
+  repeticion (empirico). Con las 185 ROMs de entonces solo cambiaban esos tres juegos, bien los tres.
+- DMA de sonido: 4A-4C y 4E-50 se leen en vivo (sd_live); XI Little espera con IN AX,4E hasta 0. ST_VERSION = 3.
+- Con esto queda barrida toda la lista de unicos. Beta 4 (CDI, 201 juegos + 12 traducciones) en E:\...\wsdc\beta4-todos-los-juegos;
+  la beta 5 lleva estos dos arreglos.
+- Pendiente: oir Judgement Silversword y Mahjong Touryuumon; medir en Flycast/consola Clock Tower, Crazy Climber, Crash Gear
+  Turbo, Mingle Magnet, SD Gundam Eiyuuden; Beat Mania a 88-100 % (haria falta recompilador).
+
 ## 2026-11-27 (12): lote 13 (15 juegos) y cuatro arreglos
 - Space Invaders, Star Hearts, Super Robot Taisen Compact (Color, mono, 2 partes 1-3, 3), Taikyoku Igo, Tanjou Debut, Tare
   Pan no Gunpei, Tekken Card Challenge, Terrors 1/2, Tetris: todos bien tras los arreglos; PVR = software.
