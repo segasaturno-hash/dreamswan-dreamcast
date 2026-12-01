@@ -3,14 +3,12 @@
   WonderSwan Color games you drag onto it. / Crea un disco de Dreamcast listo para jugar (CDI para CD-R, GDI para
   GDEMU / emuladores) con los juegos de WonderSwan / WonderSwan Color que le arrastres.
 
-  Usage / Uso: drag files (.ws / .wsc), folders or compressed files (.zip .7z .rar ...) onto CREAR-DISCO.bat
-               arrastra ficheros (.ws / .wsc), carpetas o archivos comprimidos (.zip .7z .rar ...) sobre CREAR-DISCO.bat
+  Usage / Uso: drag your games onto CREAR-DISCO.bat: .ws / .wsc files, a folder, or a compressed file (.zip .7z .rar ...)
+               arrastra tus juegos sobre CREAR-DISCO.bat: ficheros .ws / .wsc, una carpeta o un archivo comprimido (.zip .7z .rar ...)
                (or / o: crear-disco.ps1 <path> [...])
 
   Result / Resultado: folder "<name> - Dreamcast" next to the first item, with the .cdi and the GDI\ folder.
-  One game -> the disc boots it directly; several -> the DreamSwan file browser.
-  Folders / compressed files: by default one good copy of each game is kept (no bad dumps, trainers, hacks,
-  duplicates) plus the best fan translation of each game. CREAR-DISCO-TODO.bat keeps everything.
+  One game -> the disc boots it directly; several -> the DreamSwan file browser. Everything you drag goes on the disc.
   Too big for a CD-R (about 670 MB)? It makes several discs automatically.
   Compressed files are opened with the tar.exe that comes with Windows 10/11 (zip, 7z, rar...); if that fails, with
   7-Zip or WinRAR when they are installed. Nothing else is needed: herramientas\cdi4dc.exe (img4dc) is included.
@@ -20,24 +18,12 @@ $ErrorActionPreference = "Stop"
 $kit = Split-Path -Parent $PSScriptRoot
 $dc = Join-Path $kit "dreamcast"
 $cdi4dc = Join-Path $PSScriptRoot "cdi4dc.exe"
-$todo = ($env:DREAMSWAN_TODO -eq "1")
 $es = ((Get-UICulture).TwoLetterISOLanguageName -eq "es")
 function T([string]$en, [string]$esp) { if ($es) { return $esp } else { return $en } }
 
 if (-not $Entradas -or $Entradas.Count -eq 0) {
-    Write-Host (T "Drag your WonderSwan ROMs (.ws / .wsc), a folder or an archive (.zip .7z .rar) onto CREAR-DISCO.bat" "Arrastra tus ROMs de WonderSwan (.ws / .wsc), una carpeta o un archivo comprimido (.zip .7z .rar) sobre CREAR-DISCO.bat")
+    Write-Host (T "Drag your games (.ws / .wsc files, a folder or a compressed file) onto CREAR-DISCO.bat" "Arrastra tus juegos (ficheros .ws / .wsc, una carpeta o un archivo comprimido) sobre CREAR-DISCO.bat")
     exit 1
-}
-
-# Known dumps (SHA1): bad dumps are flagged. Names as in GoodWSx / No-Intro. / Volcados conocidos (SHA1).
-$conocidas = @{
-    "5EAEAB859E5F647FAC354DAD285A311387EA126B" = @("Makaimura (J) [M]", "OK")
-    "ED89041694A1C3B036FB386BAE40BC88C5313C0B" = @("Makaimura (J) [M][b1]", "MALA")
-    "522FCC3336E21304E2C47292E57B558C129C4998" = @("Makaimura (J) [M][b2]", "MALA")
-    "5B7481757F7F9627A260926C3E8FFC4A335AA980" = @("Makaimura (J) [M][b3]", "MALA")
-    "0B867D04E24EB6948707D474F5D2FBC38D3F0DA9" = @("Makaimura (J) [M][t1]", "TRAINER")
-    "ACEDC5B2802D5BF778249ABB5697647F2977A426" = @("Makaimura (J) [M][t2]", "TRAINER")
-    "A8F8D3EFC9B2D5741081E05F517D746EE5437F87" = @("Riviera - Yakusoku no Chi Riviera (J)", "OK")
 }
 
 # --- sources: files, folders, archives (nested up to 3 levels). -LiteralPath: names have [ ] (GoodTools) ---
@@ -84,54 +70,6 @@ function Buscar([string]$ruta, [int]$prof, [bool]$conjunto) {
         elseif ($nm -match $reArch -and $prof -lt 3) { Buscar (Extraer (Get-Item -LiteralPath $ruta).FullName) ($prof + 1) $true }
         else { Write-Warning ((T "Not a WonderSwan ROM or archive (.ws .wsc .zip .7z .rar)" "No es una ROM de WonderSwan ni un archivo comprimido (.ws .wsc .zip .7z .rar)") + ": $ruta") }
     } else { Write-Warning ((T "Does not exist" "No existe") + ": $ruta") }
-}
-
-# --- romset filter: one good copy of each game + best fan translation (same rules as the DreamSwan test discs) ---
-function Version([string]$n) {
-    if ($n -match '\(V(\d+)\.(\d+)\)') { return [int]$Matches[1] * 1000 + [int]$Matches[2] }
-    if ($n -match '\(Rev (\d+)\)') { return [int]$Matches[1] * 1000 }
-    return 0
-}
-function Region([string]$n) {
-    if ($n -match '\((As|Asia)\b') { return 1 }
-    if ($n -match '\((J|Japan)\b|\(World') { return 3 }
-    return 2
-}
-function Filtrar($items) {
-    $mejor = @{}; $trad = @{}; $fuera = 0
-    foreach ($it in $items) {
-        $n = $it.Name
-        $low = $n.ToLowerInvariant()
-        $ext = [IO.Path]::GetExtension($low)
-        $base = ([IO.Path]::GetFileNameWithoutExtension($n) -replace '\s*[\(\[].*$', '').ToLowerInvariant()
-        $malo = ($low -match '\[(b|f|o|t|a|h)\d*\]') -or ($low -match '\(hack\)|\(pd\)|taikenban|\((beta|proto|demo|sample)')
-        if ($n -match '\[T([+-])([A-Za-z]+)([0-9.]*)[^\]]*\]') {
-            if ($malo) { $fuera++; continue }
-            $full = if ($Matches[1] -eq '+') { 1 } else { 0 }
-            $lang = $Matches[2].ToLowerInvariant().Substring(0, [Math]::Min(3, $Matches[2].Length))
-            $ver = 0.0; [void][double]::TryParse($Matches[3].Trim('.'), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$ver)
-            $sc = $full * 100000 + $ver
-            $k = "$base|$lang|$ext"
-            if (-not $trad.ContainsKey($k)) { $trad[$k] = @($sc, $it) }
-            elseif ($sc -gt $trad[$k][0]) { $trad[$k] = @($sc, $it); $fuera++ } else { $fuera++ }
-            continue
-        }
-        if ($malo) { $fuera++; continue }
-        $reg = Region $n
-        $sc = $reg * 1000000 + (Version $n) * 10 + $(if ($n.Contains('[!]')) { 1 } else { 0 })
-        $k = "$base|$ext"
-        if (-not $mejor.ContainsKey($k)) { $mejor[$k] = @($sc, $it, $reg, $base) }
-        elseif ($sc -gt $mejor[$k][0]) { $mejor[$k] = @($sc, $it, $reg, $base); $fuera++ } else { $fuera++ }
-    }
-    $conJ = @{}
-    foreach ($v in $mejor.Values) { if ($v[2] -ne 1) { $conJ[$v[3]] = $true } }
-    $sel = New-Object System.Collections.Generic.List[object]
-    foreach ($v in $mejor.Values) {
-        if ($v[2] -eq 1 -and $conJ.ContainsKey($v[3])) { $fuera++; continue }      # Asian release only when there is no Japanese one
-        $sel.Add($v[1])
-    }
-    foreach ($v in $trad.Values) { $sel.Add($v[1]) }
-    return @{ Sel = $sel; Fuera = $fuera }
 }
 
 # --- generador ISO9660 (C#), el mismo que el kit de BennuGD2 para Dreamcast ---
@@ -384,42 +322,18 @@ try {
     $primerItem = (Get-Item -LiteralPath $Entradas[0]).FullName
     $origen = Split-Path -Parent $primerItem
 
-    # one good copy of each game when a folder or compressed file was dragged (CREAR-DISCO-TODO.bat: everything)
-    $sueltas = @($roms | Where-Object { -not $_.Set })
-    $conj = @($roms | Where-Object { $_.Set })
-    $lista = New-Object System.Collections.Generic.List[object]
-    foreach ($x in $sueltas) { $lista.Add($x) }
-    $fuera = 0
-    if ($conj.Count -gt 0) {
-        if ($todo) { foreach ($x in $conj) { $lista.Add($x) } }
-        else { $r = Filtrar $conj; foreach ($x in $r.Sel) { $lista.Add($x) }; $fuera = $r.Fuera }
-    }
-    Write-Host ((T "Games found" "Juegos encontrados") + ": $($roms.Count)" + $(if ($fuera -gt 0) { "  -  " + (T "left out (bad dumps, hacks, duplicates)" "descartados (volcados malos, hacks, repetidos)") + ": $fuera" } else { "" }))
-
-    # check each one (SHA1: known bad dumps, identical copies)
-    Write-Host ""
-    Write-Host (T "Checking..." "Comprobando...")
-    $vistos = @{}; $final = New-Object System.Collections.Generic.List[object]; $dup = 0; $desc = 0; $conocida = 0
-    foreach ($it in ($lista | Sort-Object { $_.Name })) {
+    # everything that was dragged goes on the disc, as it is
+    $final = New-Object System.Collections.Generic.List[object]
+    foreach ($it in ($roms | Sort-Object { $_.Name })) {
         $fi = Get-Item -LiteralPath $it.Path
-        $sha = (Get-FileHash -LiteralPath $it.Path -Algorithm SHA1).Hash
-        if ($vistos.ContainsKey($sha)) { $dup++; continue }
-        $vistos[$sha] = 1
-        $c = $conocidas[$sha]
-        if ($c) {
-            $conocida++
-            if ($c[1] -eq "MALA" -and $it.Set) { Write-Host ("  [!!] " + $it.Name + "  -> " + (T "bad dump, left out" "volcado defectuoso, descartado")) -ForegroundColor Red; continue }
-            if ($c[1] -eq "MALA") { Write-Host ("  [!!] " + $it.Name + "  -> " + (T "BAD DUMP (" "VOLCADO DEFECTUOSO (") + $c[0] + (T "): use the good version" "): usa la version buena")) -ForegroundColor Red }
-            if ($c[1] -eq "TRAINER") { Write-Host ("  [!]  " + $it.Name + "  -> " + (T "version with trainer (" "version con trainer (") + $c[0] + ")") -ForegroundColor Yellow }
-        }
         if ($fi.Length -gt 8MB) {
             Write-Host ("  [i]  " + $it.Name + "  -> " + (T "big game (" "juego grande (") + [math]::Round($fi.Length / 1MB) + (T " MB): read from the disc in parts, may run a bit tight" " MB): se lee del disco por partes, puede ir algo justo")) -ForegroundColor Yellow
         }
         $it | Add-Member -NotePropertyName Size -NotePropertyValue $fi.Length -Force
         $final.Add($it)
     }
-    if ($dup -gt 0) { Write-Host ("  " + (T "Identical copies skipped" "Copias identicas omitidas") + ": $dup") }
-    if ($final.Count -eq 0) { Write-Host (T "Nothing left to put on a disc." "No queda nada que meter en el disco."); exit 1 }
+    Write-Host ((T "Games found" "Juegos encontrados") + ": $($final.Count)")
+    Write-Host ""
 
     $unica = ($final.Count -eq 1)
     if ($unica) {

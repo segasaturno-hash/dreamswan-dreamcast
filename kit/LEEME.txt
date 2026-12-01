@@ -6,7 +6,7 @@ COMO SE USA
   Arrastra tus juegos encima de CREAR-DISCO.bat. Vale arrastrar:
     - ficheros .ws / .wsc (uno o varios),
     - una carpeta,
-    - ficheros comprimidos (.zip, .7z, .rar ...), enteros.
+    - un archivo comprimido (.zip, .7z, .rar ...), tal cual.
   Al terminar aparece, junto a lo que arrastraste, la carpeta "DreamSwan - Dreamcast" (o
   "<nombre> - Dreamcast" si es un solo juego) con:
     - el .cdi : graba esta imagen en un CD-R (ImgBurn, Alcohol 120%, DiscJuggler) y
@@ -14,20 +14,17 @@ COMO SE USA
     - GDI\    : copia esta carpeta a tu GDEMU, o abre disc.gdi en Flycast.
   Con un solo juego el disco lo arranca directamente. Con varios sale el explorador.
 
-  Si arrastras una carpeta o un comprimido, el programa se queda con UNA buena copia de cada
-  juego (sin volcados malos, trainers, hacks ni repetidos) y con la mejor traduccion de
-  aficionados de cada uno. Si lo quieres TODO tal cual, arrastra sobre CREAR-DISCO-TODO.bat.
-  Si no caben en un CD-R (unos 670 MB), crea varios discos solo ("disco 1 de 3"...).
-  El fichero games.txt de la carpeta resultante lista lo que ha entrado.
+  Todo lo que arrastres entra en el disco, tal cual. Si no cabe en un CD-R (unos 670 MB),
+  crea varios discos solo ("disco 1 de 2"...). El fichero games.txt de la carpeta
+  resultante lista lo que ha entrado.
 
-  Los comprimidos se abren con el tar.exe que trae Windows 10/11 (zip, 7z, rar...). Si
+  Los archivos comprimidos se abren con el tar.exe que trae Windows 10/11 (zip, 7z, rar...). Si
   alguno no se pudiera abrir, extraelo a una carpeta y arrastra la carpeta (o instala
   7-Zip / WinRAR: si estan, los usa de segunda opcion).
-  Consejo: arrastra una carpeta o un comprimido en vez de cientos de ficheros sueltos
+  Consejo: arrastra una carpeta o un archivo comprimido en vez de cientos de ficheros sueltos
   (Windows limita la longitud de la orden).
 
-  DreamSwan no incluye ningun juego. Usa solo copias que tengas derecho a usar, por ejemplo
-  volcados de tus propios cartuchos.
+  DreamSwan no incluye ningun juego: aporta tus propios backups legales si quieres jugar.
 
 NOMBRES
   En el disco los juegos se guardan con su nombre REAL (Rock Ridge, que lee la Dreamcast):
@@ -102,12 +99,12 @@ AVISO LEGAL
   DreamSwan es libre, GRATUITO y NO SE PUEDE VENDER: es un proyecto aficionado hecho por
   diversion. Si alguien te ha cobrado por el, te han enganado. Puedes usarlo, modificarlo y
   compartirlo gratis (licencia: licencias\DreamSwan-LICENSE.txt). No incluye ni ofrece ningun
-  juego: usa solo copias que tengas derecho a usar. Sin relacion con Bandai, Sega ni otros
+  juego: aporta tus propios backups legales si quieres jugar. Sin relacion con Bandai, Sega ni otros
   titulares de marcas. Se ofrece "tal cual", sin garantia.
 
 CREDITOS Y LICENCIAS
-  DreamSwan: Alfon "Ryo Suzuki" (www.segasaturno.com), con ayuda de Claude como asistente de
-  programacion. Nucleo de emulacion propio, escrito desde cero con la documentacion
+  DreamSwan: Alfonso M. Gonzalez "Ryo Suzuki" (www.segasaturno.com), desarrollado con la ayuda
+  de Claude (la IA de Anthropic) como asistente de programacion. Nucleo de emulacion propio, escrito desde cero con la documentacion
   publica de WSdev. Hecho con KallistiOS. Codigo fuente y licencia (carpeta licencias\):
   https://github.com/segasaturno-hash/wonderswan-dreamcast
   herramientas\cdi4dc.exe: img4dc de SiZiOUS / Kazade, licencia GNU GPL v3

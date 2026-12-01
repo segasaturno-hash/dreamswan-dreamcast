@@ -6,7 +6,7 @@ HOW TO USE
   Drag your games onto CREAR-DISCO.bat. You can drag:
     - .ws / .wsc files (one or several),
     - a folder,
-    - compressed files (.zip, .7z, .rar ...), as they are.
+    - a compressed file (.zip, .7z, .rar ...), as it is.
   When it finishes, next to what you dragged you get the folder "DreamSwan - Dreamcast" (or
   "<name> - Dreamcast" for a single game) with:
     - the .cdi : burn it to a CD-R (ImgBurn, Alcohol 120%, DiscJuggler) and play on a real
@@ -14,11 +14,9 @@ HOW TO USE
     - GDI\     : copy this folder to your GDEMU, or open disc.gdi in Flycast.
   With a single game the disc boots it directly. With several you get a file browser.
 
-  If you drag a folder or a compressed file, one good copy of each game is kept (no bad
-  dumps, trainers, hacks or duplicates) plus the best fan translation of each one. To keep
-  EVERYTHING as it is, drag onto CREAR-DISCO-TODO.bat instead.
-  Too big for a CD-R (about 670 MB)? It makes several discs by itself ("disc 1 of 3"...).
-  games.txt in the result folder lists what went in.
+  Everything you drag goes on the disc, as it is. If it does not fit one CD-R (about 670 MB)
+  it makes several discs by itself ("disc 1 of 2"...). games.txt in the result folder lists
+  what went in.
 
   Compressed files are opened with the tar.exe that comes with Windows 10/11 (zip, 7z,
   rar...). If one cannot be opened, extract it to a folder and drag the folder (or install
@@ -26,8 +24,7 @@ HOW TO USE
   Tip: drag a folder or a compressed file instead of hundreds of loose files (Windows
   limits the length of the command line).
 
-  DreamSwan contains no games. Use only copies you have the right to use, for example
-  dumps of cartridges you own.
+  DreamSwan contains no games: bring your own legal backups if you want to play.
 
 NAMES
   Games are stored on the disc with their REAL name (Rock Ridge, which the Dreamcast reads):
@@ -96,8 +93,8 @@ LEGAL NOTICE
   "as is", without warranty.
 
 CREDITS AND LICENCES
-  DreamSwan: Alfon "Ryo Suzuki" (www.segasaturno.com), with help from Claude as programming
-  assistant. Original emulation core written from scratch from the public WSdev
+  DreamSwan: Alfonso M. Gonzalez "Ryo Suzuki" (www.segasaturno.com), developed with the help of
+  Claude (Anthropic's AI) as a programming assistant. Original emulation core written from scratch from the public WSdev
   documentation. Built with KallistiOS. Source code and licence (folder licencias\):
   https://github.com/segasaturno-hash/wonderswan-dreamcast
   herramientas\cdi4dc.exe: img4dc by SiZiOUS / Kazade, GNU GPL v3 licence

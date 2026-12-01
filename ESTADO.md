@@ -40,6 +40,13 @@ solo el bucle minimo "dt; bf" le sale a 1 ciclo cuando en la SH4 real son 2-3. E
 instrucciones. En una SH4 real el codigo normal ira parecido o algo mas lento (dual issue a favor; esperas de carga y,
 sobre todo, la cache de instrucciones de 8 KB en contra: el interprete inlineado mide decenas de KB).
 
+## 2026-12-01 (15): kit sin filtros, README definitivo, credito completo
+- El kit ya NO filtra nada (el usuario no quiere invitar a romsets): todo lo que se arrastra entra en el disco. Quitados el filtro
+  de duplicados/volcados/traducciones, la tabla de SHA1 y CREAR-DISCO-TODO.bat. Sigue partiendo en varios discos si no cabe:
+  CD-R 670 MB de datos, GDI 950 MB (el GoodWSx entero, 861 MB, no cabe en un CD-R; los ~590 MB del catalogo si).
+- Credito: Alfonso M. Gonzalez "Ryo Suzuki" (SEGASaturno), con ayuda de Claude (la IA de Anthropic) como asistente, como en Goody.
+- Docs sin hablar de "romsets", volcados malos ni filtros: "aporta tus propios backups legales"; "unos 200 juegos = todo el catalogo".
+
 ## 2026-12-01 (14): DreamSwan, nombres reales y kit para publicar
 - Nombre DreamSwan: splash de 3 s (assets/dreamswan.webp -> dc/splash_img.c con tools/gen-splash.py), creditos (pausa y Y en el
   explorador), '&' propia (la de la BIOS parecia un centavo).

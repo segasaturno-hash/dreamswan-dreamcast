@@ -353,7 +353,7 @@ void ui_credits(const ws_t *bg) {
         osd_text_c(320, 156, C_TEXT, "DreamSwan");
         osd_text_c(320, 188, C_GREY, TR("WonderSwan / WonderSwan Color emulator", "Emulador de WonderSwan / WonderSwan Color"));
         osd_text_c(320, 212, C_GREY, TR("for Sega Dreamcast", "para Sega Dreamcast"));
-        osd_text_c(320, 274, C_DIR, TR("Author: Alfon \"Ryo Suzuki\"", "Autor: Alfon \"Ryo Suzuki\""));
+        osd_text_c(320, 274, C_DIR, TR("Author: Alfonso M. González \"Ryo Suzuki\"", "Autor: Alfonso M. González \"Ryo Suzuki\""));
         osd_text_c(320, 306, C_TEXT, "www.segasaturno.com");
         osd_text_c(320, 356, C_GREY, TR("Press A", "Pulsa A"));
         frame_close();
