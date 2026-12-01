@@ -6,6 +6,9 @@
 
 > A free, gratis, made-for-fun hobby project. **It is not for sale** — if someone charged you for it, you were cheated.
 > It contains **no games**: bring your own legal backups if you want to play.
+>
+> **Español:** proyecto gratuito, hecho por diversión y que **no se puede vender**. No incluye ningún juego: aporta tus propios
+> backups legales. Emulador de WonderSwan / WonderSwan Color para Dreamcast. Texto completo en español: [README.es.md](README.es.md).
 
 **Author:** Alfonso M. González "Ryo Suzuki" — [SEGASaturno](https://www.segasaturno.com), developed with the help of
 Claude (Anthropic's AI) as a programming assistant.
